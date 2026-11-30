@@ -68,7 +68,8 @@ class ExerciceResource extends Resource
             \Filament\Notifications\Notification::make()
                 ->title('Modification impossible')
                 ->warning()
-                ->body("L'exercice {$record->annee} est {$record->statut}.")
+                ->body("L'exercice {$record->annee} est {$record->getBadgeStatut()}."
+                    . ($record->motifVerrou() ? ' ' . $record->motifVerrou() : ''))
                 ->send();
 
             return false;
@@ -91,33 +92,85 @@ class ExerciceResource extends Resource
     }
 
     /**
-     * Action spéciale : Ouvrir un exercice
+     * Icônes et couleurs des actions du cycle de vie, indexées sur la méthode du modèle.
      */
-    public static function canOuvrir($record): bool
-    {
-        return auth()->check()
-            && auth()->user()->can('ouvrir_exercice')
-            && $record->statut === 'brouillon';
-    }
+    private const ACTION_HABILLAGES = [
+        'passerEnPreparation'  => ['heroicon-o-pencil-square',   'info'],
+        'soumettreArbitrage'   => ['heroicon-o-scale',           'warning'],
+        'revenirEnPreparation' => ['heroicon-o-arrow-uturn-left', 'gray'],
+        'adopter'              => ['heroicon-o-check-badge',     'success'],
+        'activer'              => ['heroicon-o-check-circle',    'success'],
+        'archiver'             => ['heroicon-o-archive-box',     'danger'],
+    ];
 
     /**
-     * Action spéciale : Clôturer un exercice
+     * Les actions du cycle de vie, dérivées d'Exercice::TRANSITIONS : une seule source pour
+     * « quel statut donne quelle action », et la permission de chaque transition est vérifiée à
+     * l'exécution (`authorize`) et pas seulement à l'affichage.
+     *
+     * « Clôturer » reste écrit à la main plus bas : sa modale affiche la pré-validation de
+     * `ValidationExerciceService`.
+     *
+     * @return array<int, \Filament\Tables\Actions\Action>
      */
-    public static function canCloturer($record): bool
+    private static function cycleActions(): array
     {
-        return auth()->check()
-            && auth()->user()->can('cloturer_exercice')
-            && $record->statut === 'ouvert';
-    }
+        $actions = [];
 
-    /**
-     * Action spéciale : Archiver un exercice
-     */
-    public static function canArchiver($record): bool
-    {
-        return auth()->check()
-            && auth()->user()->can('archiver_exercice')
-            && $record->statut === 'cloture';
+        foreach (Exercice::TRANSITIONS as $de => $sorties) {
+            foreach ($sorties as $transition) {
+                $methode = $transition['methode'];
+
+                if ($methode === 'cloturer') {
+                    continue;
+                }
+
+                [$icone, $couleur] = self::ACTION_HABILLAGES[$methode]
+                    ?? ['heroicon-o-arrow-right', 'primary'];
+
+                $actions[] = Tables\Actions\Action::make($methode)
+                    ->label($transition['libelle'])
+                    ->icon($icone)
+                    ->color($couleur)
+                    ->visible(fn ($record) => $record->statut === $de)
+                    ->authorize($transition['permission'])
+                    ->requiresConfirmation()
+                    ->modalHeading(fn ($record) => $transition['libelle'])
+                    ->modalDescription(function ($record) use ($transition, $de, $methode) {
+                        $phrase = "L'exercice {$record->annee} passe de "
+                            . Exercice::STATUTS[$de] . ' à ' . Exercice::STATUTS[$transition['vers']] . '.';
+
+                        return match ($methode) {
+                            'activer' => $phrase . " L'exercice actuellement actif sera désactivé, et la saisie "
+                                . "s'ouvrira sur {$record->annee} pour tous les écrans.",
+                            'soumettreArbitrage' => $phrase . " Les chiffres sont verrouillés : plus aucune saisie "
+                                . "tant que l'exercice n'est pas redescendu en préparation.",
+                            'adopter' => $phrase . " La date et l'auteur de l'adoption sont enregistrés.",
+                            'archiver' => $phrase . " L'exercice ne sera plus accessible qu'en consultation.",
+                            default => $phrase,
+                        };
+                    })
+                    ->action(function ($record) use ($transition, $methode) {
+                        try {
+                            $record->{$methode}(auth()->user());
+
+                            Notification::make()
+                                ->title("Exercice {$record->annee}")
+                                ->success()
+                                ->body($record->getBadgeStatut())
+                                ->send();
+                        } catch (\Exception $e) {
+                            Notification::make()
+                                ->title('Transition refusée')
+                                ->danger()
+                                ->body($e->getMessage())
+                                ->send();
+                        }
+                    });
+            }
+        }
+
+        return $actions;
     }
 
 
@@ -177,23 +230,32 @@ class ExerciceResource extends Resource
 
                 Forms\Components\Section::make('Statut et activation')
                     ->schema([
-                        Forms\Components\Select::make('statut')
+                        // Le statut n'est plus un champ libre : il ne se prend que par les actions
+                        // du cycle de vie, chacune sous sa permission.
+                        Forms\Components\Placeholder::make('statut_affiche')
                             ->label('Statut')
-                            ->options([
-                                'brouillon' => '📝 Brouillon',
-                                'actif' => '✅ Actif',
-                                'cloture' => '🔒 Clôturé',
-                                'archive' => '📦 Archivé',
-                            ])
-                            ->required()
-                            ->default('brouillon')
-                            ->disabled(fn($record) => $record && $record->estCloture())
-                            ->helperText('Le statut définit le cycle de vie de l\'exercice'),
+                            ->content(fn (?Exercice $record) => $record?->getBadgeStatut()
+                                ?? Exercice::STATUTS['brouillon']),
 
-                        Forms\Components\Toggle::make('actif')
-                            ->label('Exercice actif')
-                            ->helperText('Un seul exercice peut être actif à la fois')
-                            ->disabled(fn(callable $get) => $get('statut') !== 'actif'),
+                        Forms\Components\Placeholder::make('exercice_cours')
+                            ->label('Exercice en cours')
+                            ->content(fn (?Exercice $record) => $record?->actif
+                                ? "✅ Oui — c'est lui qui filtre les écrans"
+                                : '— Non'),
+
+                        Forms\Components\Placeholder::make('prochaines_actions')
+                            ->label('Transitions possibles')
+                            ->visible(fn (?Exercice $record) => (bool) $record)
+                            ->content(fn (?Exercice $record) => $record
+                                ? (implode(' · ', array_column($record->transitionsDisponibles(), 'libelle'))
+                                    ?: 'Aucune — exercice clos')
+                                : 'Depuis la liste : Ouvrir la préparation → Soumettre à l\'arbitrage → '
+                                    . "Adopter au conseil → Lancer l'exercice"),
+
+                        Forms\Components\Placeholder::make('verrou_saisie')
+                            ->label('Saisie')
+                            ->visible(fn (?Exercice $record) => $record && $record->estLectureSeule())
+                            ->content(fn (?Exercice $record) => $record?->motifVerrou()),
                     ])
                     ->columns(2),
 
@@ -248,19 +310,8 @@ class ExerciceResource extends Resource
 
                 Tables\Columns\BadgeColumn::make('statut')
                     ->label('Statut')
-                    ->colors([
-                        'gray' => 'brouillon',
-                        'success' => 'actif',
-                        'warning' => 'cloture',
-                        'danger' => 'archive',
-                    ])
-                    ->formatStateUsing(fn(string $state): string => match ($state) {
-                        'brouillon' => '📝 Brouillon',
-                        'actif' => '✅ Actif',
-                        'cloture' => '🔒 Clôturé',
-                        'archive' => '📦 Archivé',
-                        default => $state,
-                    })
+                    ->colors(Exercice::COULEURS)
+                    ->formatStateUsing(fn(?string $state): string => Exercice::STATUTS[$state] ?? (string) $state)
                     ->sortable(),
 
                 Tables\Columns\IconColumn::make('actif')
@@ -303,12 +354,7 @@ class ExerciceResource extends Resource
             ->filters([
                 Tables\Filters\SelectFilter::make('statut')
                     ->label('Statut')
-                    ->options([
-                        'brouillon' => 'Brouillon',
-                        'actif' => 'Actif',
-                        'cloture' => 'Clôturé',
-                        'archive' => 'Archivé',
-                    ]),
+                    ->options(Exercice::STATUTS),
 
                 Tables\Filters\TernaryFilter::make('actif')
                     ->label('Actif'),
@@ -321,39 +367,18 @@ class ExerciceResource extends Resource
                     Tables\Actions\ViewAction::make(),
                     Tables\Actions\EditAction::make(),
 
-                    // Action : Activer
-                    Tables\Actions\Action::make('activer')
-                        ->label('Activer')
-                        ->icon('heroicon-o-check-circle')
-                        ->color('success')
-                        ->visible(fn($record) => $record->estBrouillon())
-                        ->requiresConfirmation()
-                        ->modalHeading('Activer cet exercice ?')
-                        ->modalDescription('L\'exercice actuel sera désactivé automatiquement.')
-                        ->action(function ($record) {
-                            try {
-                                $record->activer(auth()->user());
+                    // Actions du cycle de vie : ouvrir la préparation, la soumettre à l'arbitrage,
+                    // l'adopter, la relancer, lancer l'exercice, l'archiver.
+                    // Une seule source des statuts : Exercice::TRANSITIONS.
+                    ...static::cycleActions(),
 
-                                Notification::make()
-                                    ->title('Exercice activé')
-                                    ->success()
-                                    ->body("L'exercice {$record->annee} est maintenant actif")
-                                    ->send();
-                            } catch (\Exception $e) {
-                                Notification::make()
-                                    ->title('Erreur')
-                                    ->danger()
-                                    ->body($e->getMessage())
-                                    ->send();
-                            }
-                        }),
-
-                    // Action : Clôturer
+                    // Action : Clôturer (écrite à part : sa modale porte la pré-validation)
                     Tables\Actions\Action::make('cloturer')
                         ->label('Clôturer')
                         ->icon('heroicon-o-lock-closed')
                         ->color('warning')
                         ->visible(fn($record) => $record->estActif())
+                        ->authorize('cloturer_exercice')
                         ->requiresConfirmation()
                         ->modalHeading('Clôturer cet exercice')
                         ->modalDescription(function ($record) {
@@ -433,6 +458,7 @@ class ExerciceResource extends Resource
                     Tables\Actions\Action::make('reconduire')
                         ->label('Reconduire')
                         ->icon('heroicon-o-arrow-path')
+                        ->authorize('reconduire_exercice')
                         ->color('info')
                         ->visible(fn($record) => $record->estCloture() || $record->estActif())
                         ->form([
@@ -442,14 +468,19 @@ class ExerciceResource extends Resource
                                     Forms\Components\Select::make('exercice_cible_id')
                                         ->label('Exercice de destination')
                                         ->options(function ($record) {
-                                            return \App\Models\Exercice::where('statut', 'brouillon')
+                                            return \App\Models\Exercice::ciblesReconduction()
                                                 ->where('id', '!=', $record->id)
                                                 ->where('annee', '>', $record->annee)
+                                                ->orderBy('annee')
                                                 ->pluck('libelle', 'id');
                                         })
+                                        // Les options d'un Select ne sont pas validées : un identifiant
+                                        // hors liste partirait quand même en reconduction.
+                                        ->in(fn(Forms\Components\Select $component) => array_keys($component->getOptions()))
                                         ->required()
                                         ->searchable()
-                                        ->helperText('Sélectionnez un exercice en brouillon'),
+                                        ->helperText('Uniquement un exercice en brouillon ou en préparation, '
+                                            . "postérieur à l'exercice reconduit"),
                                 ]),
 
                             Forms\Components\Section::make('Options de reconduction')
@@ -566,33 +597,6 @@ class ExerciceResource extends Resource
                                     ->danger()
                                     ->body($e->getMessage())
                                     ->persistent()
-                                    ->send();
-                            }
-                        }),
-
-                    // Action : Archiver
-                    Tables\Actions\Action::make('archiver')
-                        ->label('Archiver')
-                        ->icon('heroicon-o-archive-box')
-                        ->color('danger')
-                        ->visible(fn($record) => $record->estCloture())
-                        ->requiresConfirmation()
-                        ->modalHeading('Archiver cet exercice ?')
-                        ->modalDescription('L\'exercice sera accessible uniquement aux administrateurs.')
-                        ->action(function ($record) {
-                            try {
-                                $record->archiver(auth()->user());
-
-                                Notification::make()
-                                    ->title('Exercice archivé')
-                                    ->danger()
-                                    ->body("L'exercice {$record->annee} a été archivé")
-                                    ->send();
-                            } catch (\Exception $e) {
-                                Notification::make()
-                                    ->title('Erreur')
-                                    ->danger()
-                                    ->body($e->getMessage())
                                     ->send();
                             }
                         }),

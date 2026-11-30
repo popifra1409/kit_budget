@@ -11,10 +11,11 @@ class ExerciceSelect
         string $name      = 'exercice_id',
         bool   $avecReports = false  // ← NOUVEAU paramètre
     ): Select {
-        // ✅ Statuts autorisés selon le contexte
+        // ✅ Statuts autorisés selon le contexte : les exercices où l'on saisit, plus les
+        //    exercices clos quand le document porte des reports.
         $statuts = $avecReports
-            ? ['brouillon', 'actif', 'cloture']
-            : ['brouillon', 'actif'];
+            ? [...Exercice::SAISISSIBLES, ...Exercice::CLOTURES]
+            : Exercice::SAISISSIBLES;
 
         return Select::make($name)
             ->label($avecReports ? 'Exercice budgétaire (reports inclus)' : 'Exercice budgétaire')
@@ -33,7 +34,10 @@ class ExerciceSelect
             )
             ->helperText(function ($record) use ($avecReports) {
                 if ($record && method_exists($record, 'estLectureSeule') && $record->estLectureSeule()) {
-                    return '⚠️ Exercice clôturé - Modification impossible';
+                    $exercice = $record->exercice ?? null;
+                    $motif = $exercice instanceof Exercice ? $exercice->motifVerrou() : '';
+
+                    return $motif ?: '⚠️ Exercice non modifiable - Modification impossible';
                 }
                 return $avecReports
                     ? '📅 Sélectionnez l\'exercice d\'origine pour les documents reportés (ex: 2025)'

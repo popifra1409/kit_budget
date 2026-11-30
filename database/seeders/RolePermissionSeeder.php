@@ -241,6 +241,13 @@ class RolePermissionSeeder extends Seeder
                 'update_virement_budgetaire',
                 'view_any_cloture_exercice',
                 'gerer_cloture_exercice',
+
+                // ── Cycle de vie de l'exercice (chantier #99) ──
+                // Attribution à valider par lui : qui ouvre la préparation, qui la présente en
+                // arbitrage. « Lancer l'exercice » (ouvrir_exercice) et « Clôturer »
+                // (cloturer_exercice) ne sont encore attribués à aucun rôle fonctionnel.
+                'elaborer_exercice',
+                'soumettre_arbitrage',
             ],
             'chef_service_budget'
         );
@@ -424,6 +431,10 @@ class RolePermissionSeeder extends Seeder
                 'view_any_cloture_exercice',
                 'gerer_cloture_exercice',
                 'enregistrer_avis_ca',
+
+                // ── Cycle de vie de l'exercice (chantier #99) ──
+                'elaborer_exercice',
+                'soumettre_arbitrage',
             ],
             'daaf'
         );
@@ -609,6 +620,11 @@ class RolePermissionSeeder extends Seeder
 
                 'view_any_cloture_exercice',
                 'arreter_reports_credits',
+
+                // ── Cycle de vie de l'exercice (chantier #99) ──
+                // L'adoption est enregistrée par le DG, qui arbitre les projections. Le scellement
+                // des chiffres adoptés (étape ③) reste à écrire.
+                'adopter_exercice',
             ],
             'directeur_general'
         );

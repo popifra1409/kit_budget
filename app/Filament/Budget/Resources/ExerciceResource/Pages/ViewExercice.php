@@ -17,12 +17,12 @@ class ViewExercice extends ViewRecord
         return [
             Actions\EditAction::make(),
 
-            // Action : Activer
+            // Action : Activer (page non routée — voir ExerciceResource::getPages)
             Actions\Action::make('activer')
                 ->label('Activer')
                 ->icon('heroicon-o-check-circle')
                 ->color('success')
-                ->visible(fn() => $this->record->estBrouillon())
+                ->visible(fn() => $this->record->estAdopte())
                 ->requiresConfirmation()
                 ->action(function () {
                     $this->record->activer(auth()->user());

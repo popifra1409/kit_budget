@@ -234,8 +234,12 @@ return [
                         'crud' => ['exercice', 'budget', 'nomenclature_budgetaire', 'groupe_nomenclature', 'service', 'personnel'],
                         'speciales' => [
                             'ouvrir_exercice',
+                            'elaborer_exercice',
+                            'soumettre_arbitrage',
+                            'adopter_exercice',
                             'cloturer_exercice',
                             'reconduire_exercice',
+                            'archiver_exercice',
                             'activer_budget',
                             'adopter_budget',
                             'cloturer_budget',

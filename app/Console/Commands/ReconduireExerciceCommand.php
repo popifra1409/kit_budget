@@ -128,9 +128,11 @@ class ReconduireExerciceCommand extends Command
             return null;
         }
 
-        // Vérifications
-        if ($exerciceCible->statut !== 'brouillon') {
-            $this->error("❌ L'exercice cible doit être en brouillon (statut actuel : {$exerciceCible->statut})");
+        // Vérifications : la cible doit accepter la recopie (brouillon ouvert en préparation)
+        if (! $exerciceCible->estCibleReconduction()) {
+            $this->error("❌ L'exercice cible doit être en brouillon ou en préparation "
+                . "(statut actuel : {$exerciceCible->getBadgeStatut()}"
+                . ($exerciceCible->actif ? ', exercice lancé' : '') . ')');
             return null;
         }
 
@@ -159,19 +161,19 @@ class ReconduireExerciceCommand extends Command
             return null;
         }
 
-        // Cible : premier exercice brouillon avec année > source
-        $exerciceCible = Exercice::where('statut', 'brouillon')
+        // Cible : premier exercice accueillant la recopie, année > source
+        $exerciceCible = Exercice::ciblesReconduction()
             ->where('annee', '>', $exerciceSource->annee)
             ->orderBy('annee')
             ->first();
 
         if (!$exerciceCible) {
-            $this->error("❌ Aucun exercice brouillon trouvé après {$exerciceSource->annee}");
+            $this->error("❌ Aucun exercice en brouillon ou en préparation trouvé après {$exerciceSource->annee}");
             return null;
         }
 
-        $this->info("✓ Source : {$exerciceSource->annee} ({$exerciceSource->statut})");
-        $this->info("✓ Cible : {$exerciceCible->annee} ({$exerciceCible->statut})");
+        $this->info("✓ Source : {$exerciceSource->annee} ({$exerciceSource->getBadgeStatut()})");
+        $this->info("✓ Cible : {$exerciceCible->annee} ({$exerciceCible->getBadgeStatut()})");
         $this->newLine();
 
         return [$exerciceSource, $exerciceCible];

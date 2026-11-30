@@ -6,6 +6,12 @@
     @php
         $sp = $this->getSousProgramme();
         $activites = $this->getActivites();
+
+        // `filter()` supprimait les indicateurs sans valeur renseignée : la liste se décalait par
+        // rapport aux libellés de la colonne Indicateurs (le 0, lui, survit au cast `decimal:2`).
+        // Chaque indicateur garde donc sa position, seule la valeur absente devient « — ».
+        $rendColonnes = fn ($colonnes) => $colonnes->contains(fn ($v) => $v !== '—')
+            ? $colonnes->implode(', ') : '—';
     @endphp
 
     @if ($sp)
@@ -35,6 +41,10 @@
                 <tbody>
                     @forelse ($activites as $act)
                         <tr>
+                            @php
+                                $baseline = $act->indicateurs->map(fn ($i) => $i->valeur_reference ?? '—');
+                                $cible = $act->indicateurs->map(fn ($i) => $i->valeur_cible ?? '—');
+                            @endphp
                             <td class="border p-2">{{ $act->libelle }}</td>
                             <td class="border p-2">{{ $act->objectif ?? '—' }}</td>
                             <td class="border p-2 bg-teal-50/50 dark:bg-teal-900/10">
@@ -52,8 +62,8 @@
                                 @endforelse
                             </td>
                             <td class="border p-2">{{ $act->indicateurs->pluck('libelle')->implode(', ') ?: '—' }}</td>
-                            <td class="border p-2 text-center">{{ $act->indicateurs->pluck('valeur_reference')->filter()->implode(', ') ?: '—' }}</td>
-                            <td class="border p-2 text-center">{{ $act->indicateurs->pluck('valeur_cible')->filter()->implode(', ') ?: '—' }}</td>
+                            <td class="border p-2 text-center">{{ $rendColonnes($baseline) }}</td>
+                            <td class="border p-2 text-center">{{ $rendColonnes($cible) }}</td>
                             <td class="border p-2">{{ $act->zone_execution ?? '—' }}</td>
                             <td class="border p-2">{{ $act->responsable?->nom_complet ?? '—' }}</td>
                         </tr>

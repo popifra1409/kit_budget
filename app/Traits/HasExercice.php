@@ -98,24 +98,24 @@ trait HasExercice
     }
 
     /**
-     * Scope : Exercices ouverts (brouillon ou actif)
+     * Scope : Exercices où l'on peut encore saisir (brouillon, préparation, actif)
      */
     public function scopeExercicesOuverts(Builder $query): Builder
     {
         return $query->withoutGlobalScope('exercice')
             ->whereHas('exercice', function ($q) {
-                $q->whereIn('statut', ['brouillon', 'actif']);
+                $q->whereIn('statut', Exercice::SAISISSIBLES);
             });
     }
 
     /**
-     * Scope : Exercices fermés (cloturé ou archivé)
+     * Scope : Exercices clos (clôturé ou archivé)
      */
     public function scopeExercicesFermes(Builder $query): Builder
     {
         return $query->withoutGlobalScope('exercice')
             ->whereHas('exercice', function ($q) {
-                $q->whereIn('statut', ['cloture', 'archive']);
+                $q->whereIn('statut', Exercice::CLOTURES);
             });
     }
 

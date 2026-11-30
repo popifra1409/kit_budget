@@ -48,6 +48,19 @@ class ReconductionExerciceService
             'nomenclatures' => 0,
         ];
 
+        // Garde du cycle de vie : la recopie ne peut atterrir que dans un exercice non lancé,
+        // ni verrouillé par l'arbitrage ou l'adoption. Le modal de l'écran et la commande console
+        // testent la même règle — ici, elle tient quel que soit l'appelant.
+        if (! $exerciceCible->estCibleReconduction()) {
+            return [
+                'success' => false,
+                'error' => "L'exercice {$exerciceCible->annee} ne peut pas recevoir de recopie "
+                    . "(statut : {$exerciceCible->getBadgeStatut()}"
+                    . ($exerciceCible->actif ? ', exercice lancé' : '') . ').',
+                'stats' => $this->stats,
+            ];
+        }
+
         DB::beginTransaction();
 
         try {

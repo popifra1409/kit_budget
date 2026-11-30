@@ -16,6 +16,73 @@ class Exercice extends Model
 
     protected $table = 'exercices';
 
+    /**
+     * Les sept statuts du cycle, dans l'ordre d'avancement.
+     *
+     * Le brouillon reste la fiche créée mais non ouverte. `preparation` est la phase où l'on saisit
+     * les projections de l'exercice suivant pendant que le précédent court encore ; `arbitrage` scelle
+     * les chiffres présentés au directeur général (les réajustements le ramènent en `preparation`) ;
+     * `adopte` est l'exercice entériné au conseil, qui n'attend plus que son lancement.
+     */
+    public const STATUTS = [
+        'brouillon'   => '📝 Brouillon',
+        'preparation' => '🛠️ En préparation',
+        'arbitrage'   => '⚖️ En arbitrage',
+        'adopte'      => '🎯 Adopté',
+        'actif'       => '✅ Actif',
+        'cloture'     => '🔒 Clôturé',
+        'archive'     => '📦 Archivé',
+    ];
+
+    public const COULEURS = [
+        'brouillon'   => 'gray',
+        'preparation' => 'info',
+        'arbitrage'   => 'warning',
+        'adopte'      => 'success',
+        'actif'       => 'success',
+        'cloture'     => 'warning',
+        'archive'     => 'danger',
+    ];
+
+    /** Statuts dans lesquels on peut encore écrire des documents. */
+    public const SAISISSIBLES = ['brouillon', 'preparation', 'actif'];
+
+    /** Statuts aux chiffres verrouillés, l'exercice n'étant pas encore lancé (ni clos). */
+    public const SCELLES = ['arbitrage', 'adopte'];
+
+    /** Statuts de l'exercice clos. */
+    public const CLOTURES = ['cloture', 'archive'];
+
+    /** Statuts acceptant la recopie d'un exercice précédent (jamais un exercice lancé). */
+    public const CIBLES_RECONDUCTION = ['brouillon', 'preparation'];
+
+    /**
+     * Les sorties autorisées de chaque statut : une ligne par action, lue par le formulaire,
+     * la liste et l'atelier pour ne jamais retester un statut à la main ailleurs.
+     */
+    public const TRANSITIONS = [
+        'brouillon' => [
+            ['vers' => 'preparation', 'methode' => 'passerEnPreparation', 'libelle' => 'Ouvrir la préparation', 'permission' => 'elaborer_exercice'],
+        ],
+        'preparation' => [
+            ['vers' => 'arbitrage', 'methode' => 'soumettreArbitrage', 'libelle' => 'Soumettre à l\'arbitrage', 'permission' => 'soumettre_arbitrage'],
+        ],
+        'arbitrage' => [
+            ['vers' => 'adopte', 'methode' => 'adopter', 'libelle' => 'Enregistrer l\'adoption au conseil', 'permission' => 'adopter_exercice'],
+            ['vers' => 'preparation', 'methode' => 'revenirEnPreparation', 'libelle' => 'Revenir préparer (réajustements)', 'permission' => 'elaborer_exercice'],
+        ],
+        'adopte' => [
+            ['vers' => 'actif', 'methode' => 'activer', 'libelle' => 'Lancer l\'exercice', 'permission' => 'ouvrir_exercice'],
+        ],
+        'actif' => [
+            ['vers' => 'cloture', 'methode' => 'cloturer', 'libelle' => 'Clôturer', 'permission' => 'cloturer_exercice'],
+        ],
+        'cloture' => [
+            ['vers' => 'archive', 'methode' => 'archiver', 'libelle' => 'Archiver', 'permission' => 'archiver_exercice'],
+        ],
+        'archive' => [],
+    ];
+
     protected $fillable = [
         'annee',
         'libelle',
@@ -24,6 +91,8 @@ class Exercice extends Model
         'date_debut',
         'date_fin',
         'date_cloture',
+        'date_adoption',
+        'adopte_par',
         'date_archive',
         'cloture_par',
         'archive_par',
@@ -39,6 +108,7 @@ class Exercice extends Model
         'date_debut' => 'date',
         'date_fin' => 'date',
         'date_cloture' => 'date',
+        'date_adoption' => 'date',
         'date_archive' => 'date',
         'actif' => 'boolean',
         'reconduction_effectuee' => 'boolean',
@@ -97,6 +167,14 @@ class Exercice extends Model
     public function archivePar(): BelongsTo
     {
         return $this->belongsTo(User::class, 'archive_par');
+    }
+
+    /**
+     * Relation : Utilisateur qui a enregistré l'adoption au conseil
+     */
+    public function adoptePar(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'adopte_par');
     }
 
     /**
@@ -168,19 +246,35 @@ class Exercice extends Model
     }
 
     /**
-     * Scope : Exercices ouverts (brouillon ou actif)
+     * Scope : Exercices ouverts (où l'on peut encore saisir)
      */
     public function scopeOuverts($query)
     {
-        return $query->whereIn('statut', ['brouillon', 'actif']);
+        return $query->whereIn('statut', self::SAISISSIBLES);
     }
 
     /**
-     * Scope : Exercices fermés (clôturé ou archivé)
+     * Scope : Exercices clos (clôturé ou archivé)
      */
     public function scopeFermes($query)
     {
-        return $query->whereIn('statut', ['cloture', 'archive']);
+        return $query->whereIn('statut', self::CLOTURES);
+    }
+
+    /**
+     * Scope : Exercices en préparation, chiffres verrouillés mais non lancés
+     */
+    public function scopeScelles($query)
+    {
+        return $query->whereIn('statut', self::SCELLES);
+    }
+
+    /**
+     * Scope : Exercices pouvant recevoir la recopie d'un exercice précédent
+     */
+    public function scopeCiblesReconduction($query)
+    {
+        return $query->whereIn('statut', self::CIBLES_RECONDUCTION)->where('actif', false);
     }
 
     // ========================================
@@ -193,6 +287,30 @@ class Exercice extends Model
     public function estBrouillon(): bool
     {
         return $this->statut === 'brouillon';
+    }
+
+    /**
+     * Vérifier si les projections de l'exercice sont en cours de préparation
+     */
+    public function estEnPreparation(): bool
+    {
+        return $this->statut === 'preparation';
+    }
+
+    /**
+     * Vérifier si l'exercice est en arbitrage (chiffres présentés au DG)
+     */
+    public function estEnArbitrage(): bool
+    {
+        return $this->statut === 'arbitrage';
+    }
+
+    /**
+     * Vérifier si l'exercice a été adopté au conseil
+     */
+    public function estAdopte(): bool
+    {
+        return $this->statut === 'adopte';
     }
 
     /**
@@ -220,29 +338,164 @@ class Exercice extends Model
     }
 
     /**
-     * Vérifier si l'exercice est modifiable
+     * Vérifier si les chiffres de l'exercice sont verrouillés sans qu'il soit clos :
+     * c'est la phase de préparation, entre l'arbitrage et le lancement.
      */
-    public function estModifiable(): bool
+    public function estScelle(): bool
     {
-        return in_array($this->statut, ['brouillon', 'actif']);
+        return in_array($this->statut, self::SCELLES, true);
     }
 
     /**
-     * Vérifier si l'exercice est en lecture seule
+     * Vérifier si l'on peut encore créer/modifier des documents dans cet exercice.
+     */
+    public function estModifiable(): bool
+    {
+        return in_array($this->statut, self::SAISISSIBLES, true);
+    }
+
+    /**
+     * Vérifier si l'exercice est en lecture seule : clos OU chiffres scellés.
+     * Les deux produisent un refus visible à l'écran, `motifVerrou()` dit lequel.
      */
     public function estLectureSeule(): bool
     {
-        return in_array($this->statut, ['cloture', 'archive']);
+        return ! $this->estModifiable();
+    }
+
+    /**
+     * Expliquer le verrou, pour les notifications et les aides de formulaire.
+     */
+    public function motifVerrou(): string
+    {
+        return match ($this->statut) {
+            'arbitrage' => "⚖️ Exercice en arbitrage : les chiffres sont verrouillés tant qu'ils n'ont pas été réajustés.",
+            'adopte' => "🎯 Exercice adopté au conseil : plus aucune saisie avant son lancement.",
+            'cloture' => '🔒 Exercice clôturé : modification réservée à un administrateur.',
+            'archive' => '📦 Exercice archivé : consultation seule.',
+            default => '',
+        };
+    }
+
+    /**
+     * Les actions de cycle de vie ouvertes à ce statut.
+     *
+     * @return array<int, array{vers: string, methode: string, libelle: string, permission: string}>
+     */
+    public function transitionsDisponibles(): array
+    {
+        return self::TRANSITIONS[$this->statut] ?? [];
+    }
+
+    /**
+     * Un exercice peut-il recevoir la recopie d'un exercice précédent ?
+     * Ni lancé ni verrouillé, et jamais alimenté.
+     */
+    public function estCibleReconduction(): bool
+    {
+        return in_array($this->statut, self::CIBLES_RECONDUCTION, true) && ! $this->actif;
     }
 
     // ========================================
     // MÉTHODES D'ACTION
     // ========================================
 
-    public function activer(User $user): void
+    /**
+     * Ouvrir la phase de préparation : c'est là que l'on saisit les projections de l'exercice
+     * suivant pendant que l'exercice en cours court encore.
+     */
+    public function passerEnPreparation(User $user): void
     {
         if ($this->statut !== 'brouillon') {
-            throw new \Exception("Seul un exercice en brouillon peut être activé");
+            throw new \Exception("Seul un exercice en brouillon peut ouvrir sa préparation");
+        }
+
+        \DB::transaction(function () use ($user) {
+            $this->statut = 'preparation';
+            $this->save();
+
+            activity()
+                ->performedOn($this)
+                ->causedBy($user)
+                ->withProperties(['ancien_statut' => 'brouillon', 'nouveau_statut' => 'preparation'])
+                ->log("Exercice {$this->annee} ouvert en préparation");
+        });
+    }
+
+    /**
+     * Presenter les chiffres au directeur général : la saisie est verrouillée pendant l'arbitrage.
+     */
+    public function soumettreArbitrage(User $user): void
+    {
+        if ($this->statut !== 'preparation') {
+            throw new \Exception("Seul un exercice en préparation peut être soumis à l'arbitrage");
+        }
+
+        \DB::transaction(function () use ($user) {
+            $this->statut = 'arbitrage';
+            $this->save();
+
+            activity()
+                ->performedOn($this)
+                ->causedBy($user)
+                ->withProperties(['ancien_statut' => 'preparation', 'nouveau_statut' => 'arbitrage'])
+                ->log("Exercice {$this->annee} soumis à l'arbitrage");
+        });
+    }
+
+    /**
+     * Redescendre en préparation après l'arbitrage, pour les réajustements.
+     */
+    public function revenirEnPreparation(User $user): void
+    {
+        if ($this->statut !== 'arbitrage') {
+            throw new \Exception("Seul un exercice en arbitrage peut redescendre en préparation");
+        }
+
+        \DB::transaction(function () use ($user) {
+            $this->statut = 'preparation';
+            $this->save();
+
+            activity()
+                ->performedOn($this)
+                ->causedBy($user)
+                ->withProperties(['ancien_statut' => 'arbitrage', 'nouveau_statut' => 'preparation'])
+                ->log("Exercice {$this->annee} revenu en préparation");
+        });
+    }
+
+    /**
+     * Enregistrer l'adoption au conseil. Le scellement des chiffres adoptés (nullité de tout
+     * changement après coup) se traite à l'étape ③ du chantier #99.
+     */
+    public function adopter(User $user): void
+    {
+        if ($this->statut !== 'arbitrage') {
+            throw new \Exception("Seul un exercice en arbitrage peut être adopté au conseil");
+        }
+
+        \DB::transaction(function () use ($user) {
+            $this->statut = 'adopte';
+            $this->date_adoption = now();
+            $this->adopte_par = $user->id;
+            $this->save();
+
+            activity()
+                ->performedOn($this)
+                ->causedBy($user)
+                ->withProperties([
+                    'ancien_statut' => 'arbitrage',
+                    'nouveau_statut' => 'adopte',
+                    'date_adoption' => $this->date_adoption->toDateTimeString(),
+                ])
+                ->log("Exercice {$this->annee} adopté au conseil");
+        });
+    }
+
+    public function activer(User $user): void
+    {
+        if ($this->statut !== 'adopte') {
+            throw new \Exception("Seul un exercice adopté au conseil peut être lancé");
         }
 
         \DB::transaction(function () use ($user) {
@@ -257,7 +510,7 @@ class Exercice extends Model
             activity()
                 ->performedOn($this)
                 ->causedBy($user)
-                ->withProperties(['ancien_statut' => 'brouillon', 'nouveau_statut' => 'actif'])
+                ->withProperties(['ancien_statut' => 'adopte', 'nouveau_statut' => 'actif'])
                 ->log("Exercice {$this->annee} activé");
         });
     }
@@ -369,13 +622,7 @@ class Exercice extends Model
      */
     public function getBadgeStatut(): string
     {
-        return match ($this->statut) {
-            'brouillon' => '📝 Brouillon',
-            'actif' => '✅ Actif',
-            'cloture' => '🔒 Clôturé',
-            'archive' => '📦 Archivé',
-            default => $this->statut,
-        };
+        return self::STATUTS[$this->statut] ?? $this->statut;
     }
 
     /**
@@ -383,13 +630,7 @@ class Exercice extends Model
      */
     public function getCouleurStatut(): string
     {
-        return match ($this->statut) {
-            'brouillon' => 'gray',
-            'actif' => 'success',
-            'cloture' => 'warning',
-            'archive' => 'danger',
-            default => 'primary',
-        };
+        return self::COULEURS[$this->statut] ?? 'primary';
     }
 
     /**
@@ -426,7 +667,7 @@ class Exercice extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['annee', 'libelle', 'statut', 'actif', 'date_debut', 'date_fin'])
+            ->logOnly(['annee', 'libelle', 'statut', 'actif', 'date_debut', 'date_fin', 'date_adoption'])
             ->logOnlyDirty()
             ->dontSubmitEmptyLogs()
             ->setDescriptionForEvent(fn(string $eventName) => "Exercice {$eventName}");
