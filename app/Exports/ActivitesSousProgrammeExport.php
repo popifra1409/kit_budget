@@ -26,10 +26,22 @@ class ActivitesSousProgrammeExport implements FromCollection, WithHeadings
             $act->objectif,
             $act->extrants->pluck('libelle')->implode(' | '),
             $act->indicateurs->pluck('libelle')->implode(' | '),
-            $act->indicateurs->pluck('valeur_reference')->filter()->implode(' | '),
-            $act->indicateurs->pluck('valeur_cible')->filter()->implode(' | '),
+            $this->valeurs($act->indicateurs, 'valeur_reference'),
+            $this->valeurs($act->indicateurs, 'valeur_cible'),
             $act->zone_execution,
             $act->responsable?->nom_complet,
         ]);
+    }
+
+    /**
+     * Une valeur par indicateur, dans l'ordre des libellés : la valeur absente reste marquée « — »
+     * à sa place (le 0 est une donnée, le cast `decimal:2` le rend en chaîne « 0.00 », qui est vraie).
+     * Une colonne entièrement non renseignée laisse la cellule vide, comme avant.
+     */
+    private function valeurs(Collection $indicateurs, string $champ): string
+    {
+        $valeurs = $indicateurs->map(fn($i) => $i->$champ ?? '—');
+
+        return $valeurs->contains(fn($v) => $v !== '—') ? $valeurs->implode(' | ') : '';
     }
 }

@@ -13,6 +13,13 @@
     <p><strong>Sous-programme :</strong> {{ $sousProgramme->libelle }}</p>
     <p><strong>Objectif :</strong> {{ $sousProgramme->objectif ?? '—' }}</p>
 
+    @php
+        // Une entrée par indicateur : la valeur absente reste marquée « — » à sa place. Le 0, lui,
+        // est une donnée (le cast `decimal:2` le rend en chaîne « 0.00 », qui est vraie en PHP 8).
+        $rendColonnes = fn ($colonnes) => $colonnes->contains(fn ($v) => $v !== '—')
+            ? $colonnes->implode(', ') : '—';
+    @endphp
+
         <table>
         <thead>
             <tr>
@@ -27,8 +34,8 @@
                     <td>{{ $act->objectif ?? '—' }}</td>
                     <td>{{ $act->extrants->pluck('libelle')->implode(' | ') ?: '—' }}</td>
                     <td>{{ $act->indicateurs->pluck('libelle')->implode(', ') ?: '—' }}</td>
-                    <td>{{ $act->indicateurs->pluck('valeur_reference')->filter()->implode(', ') ?: '—' }}</td>
-                    <td>{{ $act->indicateurs->pluck('valeur_cible')->filter()->implode(', ') ?: '—' }}</td>
+                    <td>{{ $rendColonnes($act->indicateurs->map(fn ($i) => $i->valeur_reference ?? '—')) }}</td>
+                    <td>{{ $rendColonnes($act->indicateurs->map(fn ($i) => $i->valeur_cible ?? '—')) }}</td>
                     <td>{{ $act->zone_execution ?? '—' }}</td>
                     <td>{{ $act->responsable?->nom_complet ?? '—' }}</td>
                 </tr>
