@@ -466,31 +466,55 @@ class RecetteReelleResource extends Resource
                             ->label('Exercice')
                             ->options(fn() => Exercice::orderByDesc('annee')->pluck('annee', 'id'))
                             ->default(fn() => Exercice::getActif()?->id)
+                            ->required()->live(),
+
+                        Forms\Components\Radio::make('type_periode')
+                            ->label('Période')
+                            ->options(\App\Services\Budget\EtatRecettesSaisiesService::PERIODES)
+                            ->default('mois')->inline()->required()->live()
+                            // Un mois 11 n'est pas un trimestre : la tranche se retire dès que le
+                            // type change, sinon l'état partirait sur une période inexistante.
+                            ->afterStateUpdated(fn(Forms\Set $set) => $set('periode', null)),
+
+                        Forms\Components\Select::make('periode')
+                            ->label('Tranche')
+                            ->options(fn(Get $get) => \App\Services\Budget\EtatRecettesSaisiesService::optionsPeriode((string) $get('type_periode')))
+                            // v3 n'affiche la liste qu'en décoration : la valeur soumise part telle quelle,
+                            // et `periode()` meurt sur un mois 13 (`$mois` vidé puis `$mois[0]`). La porte
+                            // lit les options du champ — une seule source, le type change, la liste suit.
+                            ->in(fn(Forms\Components\Select $component) => array_keys($component->getOptions()))
+                            ->default(fn() => now()->month)
+                            ->visible(fn(Get $get) => $get('type_periode') !== 'annee')
                             ->required(),
-                        Forms\Components\Select::make('mois')
-                            ->label('Mois')
-                            ->options(\App\Services\Budget\EtatRecettesSaisiesService::MOIS)
-                            ->multiple()
-                            ->default([now()->month])
-                            ->helperText('Un ou plusieurs mois ; vide = tous les mois de l\'exercice.'),
-                        Forms\Components\Grid::make(2)->schema([
-                            Forms\Components\DatePicker::make('du')->label('Du (facultatif)'),
-                            Forms\Components\DatePicker::make('au')->label('Au (facultatif)'),
-                        ]),
+
                         Forms\Components\Radio::make('regroupement')
                             ->label('Regroupement')
                             ->options(\App\Services\Budget\EtatRecettesSaisiesService::REGROUPEMENTS)
                             ->default('ligne')->inline()->required(),
+
                         Forms\Components\Select::make('tiers_recette_id')
                             ->label('Débiteur / payeur (facultatif)')
                             ->options(fn() => \App\Models\TiersRecette::orderBy('nom')->pluck('nom', 'id'))
-                            ->searchable(),
+                            ->searchable()
+                            // La grille compare chaque imputation à SA prévision, et une prévision ne se
+                            // découpe pas par débiteur : ce filtre faisait silencieusement quitter la
+                            // grille pour la feuille de pointage. La combinaison se refuse, elle ne se
+                            // cache pas — les deux autres regroupements gardent le filtre.
+                            ->helperText('Réservé aux regroupements « Chronologique » et « Par débiteur » : sous « Par ligne de recettes », la prévision d\'une imputation ne se découpe pas entre débiteurs.')
+                            ->rule(function (callable $get): \Closure {
+                                return function (string $attribute, $value, \Closure $fail) use ($get) {
+                                    // Le cadre n'appelle une règle `Closure` que sur une valeur présente :
+                                    // un débiteur choisi puis vidé traverse ce contrôle sans refus (A15c).
+                                    if ((string) $get('regroupement') === 'ligne') {
+                                        $fail('Le regroupement « Par ligne de recettes » n\'admet pas de filtre débiteur : choisissez « Chronologique » ou « Par débiteur », ou videz ce champ.');
+                                    }
+                                };
+                            }),
                     ])
                     ->action(fn(array $data) => static::telechargerEtat(
                         (int) $data['exercice_id'],
-                        array_map('intval', $data['mois'] ?? []) ?: null,
-                        $data['du'] ?? null,
-                        $data['au'] ?? null,
+                        (string) ($data['type_periode'] ?? 'mois'),
+                        isset($data['periode']) ? (int) $data['periode'] : null,
                         $data['regroupement'] ?? 'ligne',
                         isset($data['tiers_recette_id']) ? (int) $data['tiers_recette_id'] : null,
                     )),
@@ -501,7 +525,7 @@ class RecetteReelleResource extends Resource
                     Tables\Actions\BulkAction::make('imprimerSelection')
                         ->label('Imprimer la sélection (PDF)')
                         ->icon('heroicon-o-printer')
-                        ->action(fn($records) => static::telechargerEtat(null, null, null, null, 'ligne', null, $records->pluck('id')->all())),
+                        ->action(fn($records) => static::telechargerEtat(null, 'mois', null, 'ligne', null, $records->pluck('id')->all())),
 
                     Tables\Actions\DeleteBulkAction::make(),
 
@@ -730,16 +754,23 @@ class RecetteReelleResource extends Resource
     }
 
     /** ✅ PDF de l'état des recettes saisies (contrôle de la saisie). */
-    public static function telechargerEtat(?int $exerciceId, ?array $mois, ?string $du, ?string $au, string $regroupement, ?int $tiersId, ?array $ids = null)
+    public static function telechargerEtat(?int $exerciceId, string $typePeriode, ?int $valeurPeriode,
+                                           string $regroupement, ?int $tiersId, ?array $ids = null)
     {
-        $etat = app(\App\Services\Budget\EtatRecettesSaisiesService::class)
-            ->construire($exerciceId, $mois, $du, $au, $regroupement, $tiersId, $ids);
+        $service = \App\Services\Budget\EtatRecettesSaisiesService::class;
+
+        // Une sélection de pièces se pointe recette par recette : elle n'a pas de période à nommer.
+        $periode = $ids
+            ? ['mois' => null, 'libelle' => null]
+            : $service::periode($typePeriode, $valeurPeriode, (int) (Exercice::find($exerciceId)?->annee ?? now()->year));
+
+        $etat = app($service)->construire($exerciceId, $periode['mois'], $regroupement, $tiersId, $ids, $periode['libelle']);
 
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.etat-recettes-saisies', $etat + [
             'structure' => \App\Models\ParametresStructure::where('actif', true)->first() ?? \App\Models\ParametresStructure::first(),
         ])->setPaper('a4', 'landscape');
 
-        $suffixe = $mois ? implode('-', array_map(fn($m) => str_pad($m, 2, '0', STR_PAD_LEFT), $mois)) : 'periode';
+        $suffixe = $ids ? 'selection' : $typePeriode . ($valeurPeriode ? str_pad((string) $valeurPeriode, 2, '0', STR_PAD_LEFT) : '');
 
         return response()->streamDownload(fn() => print($pdf->output()), "recettes_saisies_{$suffixe}_" . now()->format('Ymd_His') . '.pdf');
     }
