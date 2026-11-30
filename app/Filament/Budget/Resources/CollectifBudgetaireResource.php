@@ -15,6 +15,7 @@ use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
+use Filament\Tables\Enums\ActionsPosition;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -367,7 +368,7 @@ class CollectifBudgetaireResource extends Resource
                     ->icon('heroicon-m-ellipsis-vertical')
                     ->button()
                     ->size('sm'),
-            ])
+            ], position: ActionsPosition::BeforeColumns)
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
                     // ✅ Fusion de plusieurs collectifs en projet en un nouveau collectif

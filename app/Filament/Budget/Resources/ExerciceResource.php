@@ -55,27 +55,11 @@ class ExerciceResource extends Resource
 
     public static function canEdit($record): bool
     {
-        if (!auth()->check()) {
-            return false;
-        }
-
-        if (!auth()->user()->can('update_exercice')) {
-            return false;
-        }
-
-        // Règle métier : exercice modifiable
-        if (!$record->estModifiable()) {
-            \Filament\Notifications\Notification::make()
-                ->title('Modification impossible')
-                ->warning()
-                ->body("L'exercice {$record->annee} est {$record->getBadgeStatut()}."
-                    . ($record->motifVerrou() ? ' ' . $record->motifVerrou() : ''))
-                ->send();
-
-            return false;
-        }
-
-        return true;
+        // Uniquement la permission : `canEdit()` tourne pour chaque ligne au rendu de la liste,
+        // donc y exprimer la règle métier envoie un toast à quelqu'un qui n'a rien cliqué.
+        // Le bouton reste visible et c'est EditExercice::mount() qui refuse, à l'écran.
+        return auth()->check()
+            && auth()->user()->can('update_exercice');
     }
 
     public static function canDelete($record): bool
