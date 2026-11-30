@@ -95,6 +95,7 @@ class RolePermissionSeeder extends Seeder
                 'exporter_budget_programme',
                 'gerer_collectif_budgetaire',
                 'view_collectif_budgetaire',
+                'exporter_collectif_budgetaire',
                 'view_any_collectif_budgetaire',
                 'marquer_payee_ordonnance_paiement',
                 'view_any_budget',
@@ -217,6 +218,7 @@ class RolePermissionSeeder extends Seeder
                 'adopter_collectif_budgetaire',
                 'view_any_collectif_budgetaire',
                 'view_collectif_budgetaire',
+                'exporter_collectif_budgetaire',
                 'marquer_payee_ordonnance_paiement',
 
                 // ✅ AJOUTE : referentiels personnel et services (memes droits que l'operateur encadre)
@@ -386,6 +388,7 @@ class RolePermissionSeeder extends Seeder
                 'annuler_collectif_budgetaire',
                 'view_any_collectif_budgetaire',
                 'view_collectif_budgetaire',
+                'exporter_collectif_budgetaire',
 
                 // ── Paiement OP ───────────────────────────
                 'marquer_payee_ordonnance_paiement',
@@ -485,6 +488,7 @@ class RolePermissionSeeder extends Seeder
                 // Collectifs (lecture)
                 'view_any_collectif_budgetaire',
                 'view_collectif_budgetaire',
+                'exporter_collectif_budgetaire',
 
                 // ✅ AJOUTE : consultation du journal d'audit (panel Administration, lecture seule)
                 'view_any_activity',
@@ -566,6 +570,7 @@ class RolePermissionSeeder extends Seeder
                 // Collectifs
                 'view_any_collectif_budgetaire',
                 'view_collectif_budgetaire',
+                'exporter_collectif_budgetaire',
                 'gerer_collectif_budgetaire',
                 'valider_collectif_budgetaire',
                 'adopter_collectif_budgetaire',
@@ -685,6 +690,7 @@ class RolePermissionSeeder extends Seeder
                 // Collectifs (lecture)
                 'view_any_collectif_budgetaire',
                 'view_collectif_budgetaire',
+                'exporter_collectif_budgetaire',
 
                 'view_any_liquidation',
 

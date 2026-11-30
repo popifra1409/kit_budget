@@ -107,6 +107,53 @@ class BudgetProgrammeService
     }
 
     /**
+     * Prévision et réalisation d'une année pour toutes les nomenclatures actives d'un type,
+     * agrégées PAR CODE.
+     *
+     * L'état « budget programme » conforme au classeur soumis lit ses montants ici plutôt que
+     * de les recalculer à sa façon : les readers privés portent les règles de saisie et de
+     * reconduction de l'écran (prévision saisie à défaut du budget, réalisation saisie à défaut
+     * des engagements), l'état ne peut donc plus contredire le tableau qu'il reproduit.
+     *
+     * @return array<string, array{prev: float, real: float}>
+     */
+    public function seriesParCode(string $type, int $annee, ?int $exerciceId, bool $avecRealisation = true): array
+    {
+        $codes = NomenclatureBudgetaire::query()
+            ->where('actif', true)
+            ->where('type', $type)
+            ->orderBy('id')
+            ->pluck('code', 'id');
+
+        $parCode = [];
+        foreach ($codes as $id => $code) {
+            $code = trim((string) $code);
+            if ($code === '') {
+                continue;
+            }
+
+            $id = (int) $id;
+            if (! isset($parCode[$code])) {
+                $parCode[$code] = ['prev' => 0.0, 'real' => 0.0];
+            }
+
+            $parCode[$code]['prev'] += $type === 'depense'
+                ? $this->getPrevision($id, $annee, $exerciceId)
+                : $this->getPrevisionRecette($id, $annee, $exerciceId);
+
+            // L'écran ne cherche une réalisation que jusqu'à l'année de référence inclusive :
+            // au-delà, la colonne n'existe pas et la demande coûterait une requête par ligne.
+            if ($avecRealisation) {
+                $parCode[$code]['real'] += $type === 'depense'
+                    ? $this->getRealisation($id, $annee, $exerciceId)
+                    : $this->getRealisationRecette($id, $annee, $exerciceId);
+            }
+        }
+
+        return $parCode;
+    }
+
+    /**
      * Prévision DÉPENSE (depuis PrevisionBudgetProgramme ou LigneBudgetaire)
      *
      * La nature est portée par la nomenclature (`nomenclature_budgetaire.type`) : la colonne

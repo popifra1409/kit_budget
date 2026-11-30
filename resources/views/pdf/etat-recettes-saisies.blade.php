@@ -19,6 +19,8 @@
         .num { text-align: right; white-space: nowrap; }
         .centre { text-align: center; }
         .groupe td { background: #eef2f7; font-weight: bold; }
+        .sur-groupe td { background: #b9cde8; font-weight: bold; letter-spacing: .3px; }
+        .sous-groupe td { background: #dce7f5; font-weight: bold; border-top: 2px solid #666; }
         .total td { background: #d9e2f3; font-weight: bold; }
         .gris { color: #555; }
         .rouge { color: #b91c1c; font-weight: bold; }
@@ -61,31 +63,45 @@
         </tr>
     </thead>
     <tbody>
-        @forelse ($groupes as $libelle => $g)
-            <tr class="groupe"><td colspan="12" style="{{ $b }}">{{ $libelle }} — {{ $g['nombre'] }} recette(s)</td></tr>
-            @foreach ($g['recettes'] as $r)
+        @forelse ($sections as $s)
+            @if ($s['libelle'] !== null)
+                <tr class="sur-groupe"><td colspan="12" style="{{ $b }}">{{ $s['libelle'] }} — {{ count($s['lignes']) }} ligne(s) de recettes, {{ $s['nombre'] }} recette(s)</td></tr>
+            @endif
+            @foreach ($s['lignes'] as $g)
+                <tr class="groupe"><td colspan="12" style="{{ $b }}">{{ $g['libelle'] }} — {{ $g['nombre'] }} recette(s)</td></tr>
+                @foreach ($g['recettes'] as $r)
+                    <tr>
+                        <td style="{{ $b }}">{{ $r['numero'] }}</td>
+                        <td style="{{ $b }}" class="centre">{{ $r['date']?->format('d/m/Y') }}</td>
+                        <td style="{{ $b }}" class="centre">{{ $r['code'] }}</td>
+                        <td style="{{ $b }}">{{ $r['ligne'] }}</td>
+                        <td style="{{ $b }}">{{ $r['debiteur'] }}</td>
+                        <td style="{{ $b }}" class="num">{{ $f($r['attendu']) }}</td>
+                        <td style="{{ $b }}" class="num">{{ $f($r['encaisse']) }}</td>
+                        <td style="{{ $b }}" class="num {{ $r['rar'] > 0 ? 'orange' : '' }}">{{ $r['rar'] > 0 ? $f($r['rar']) : '—' }}</td>
+                        <td style="{{ $b }}" class="centre">{{ $r['mode'] ?? '—' }}</td>
+                        <td style="{{ $b }}">{{ $r['reference'] ?? '' }}</td>
+                        <td style="{{ $b }}" class="centre">{{ $r['statut'] }}</td>
+                        <td style="{{ $b }}" class="centre">☐</td>
+                    </tr>
+                @endforeach
                 <tr>
-                    <td style="{{ $b }}">{{ $r['numero'] }}</td>
-                    <td style="{{ $b }}" class="centre">{{ $r['date']?->format('d/m/Y') }}</td>
-                    <td style="{{ $b }}" class="centre">{{ $r['code'] }}</td>
-                    <td style="{{ $b }}">{{ $r['ligne'] }}</td>
-                    <td style="{{ $b }}">{{ $r['debiteur'] }}</td>
-                    <td style="{{ $b }}" class="num">{{ $f($r['attendu']) }}</td>
-                    <td style="{{ $b }}" class="num">{{ $f($r['encaisse']) }}</td>
-                    <td style="{{ $b }}" class="num {{ $r['rar'] > 0 ? 'orange' : '' }}">{{ $r['rar'] > 0 ? $f($r['rar']) : '—' }}</td>
-                    <td style="{{ $b }}" class="centre">{{ $r['mode'] ?? '—' }}</td>
-                    <td style="{{ $b }}">{{ $r['reference'] ?? '' }}</td>
-                    <td style="{{ $b }}" class="centre">{{ $r['statut'] }}</td>
-                    <td style="{{ $b }}" class="centre">☐</td>
+                    <td colspan="5" style="{{ $b }}" class="num gris">Sous-total</td>
+                    <td style="{{ $b }}" class="num">{{ $f($g['attendu']) }}</td>
+                    <td style="{{ $b }}" class="num">{{ $f($g['encaisse']) }}</td>
+                    <td style="{{ $b }}" class="num">{{ $f($g['rar']) }}</td>
+                    <td colspan="4" style="{{ $b }}"></td>
                 </tr>
             @endforeach
-            <tr>
-                <td colspan="5" style="{{ $b }}" class="num gris">Sous-total</td>
-                <td style="{{ $b }}" class="num">{{ $f($g['attendu']) }}</td>
-                <td style="{{ $b }}" class="num">{{ $f($g['encaisse']) }}</td>
-                <td style="{{ $b }}" class="num">{{ $f($g['rar']) }}</td>
-                <td colspan="4" style="{{ $b }}"></td>
-            </tr>
+            @if ($s['libelle'] !== null)
+                <tr class="sous-groupe">
+                    <td colspan="5" style="{{ $b }}" class="num">Sous-total {{ $s['libelle'] }}</td>
+                    <td style="{{ $b }}" class="num">{{ $f($s['attendu']) }}</td>
+                    <td style="{{ $b }}" class="num">{{ $f($s['encaisse']) }}</td>
+                    <td style="{{ $b }}" class="num">{{ $f($s['rar']) }}</td>
+                    <td colspan="4" style="{{ $b }}"></td>
+                </tr>
+            @endif
         @empty
             <tr><td colspan="12" style="{{ $b }}" class="centre gris">Aucune recette saisie pour les critères retenus.</td></tr>
         @endforelse

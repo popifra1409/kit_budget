@@ -190,6 +190,8 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::prefix('budget-programme')->name('budget-programme.')->middleware(['auth'])->group(function () {
         Route::get('/export/excel', [\App\Http\Controllers\BudgetProgrammeExportController::class, 'exportExcel'])
             ->name('export.excel');
+        Route::get('/export/pdf', [\App\Http\Controllers\BudgetProgrammeExportController::class, 'exportPdf'])
+            ->name('export.pdf');
         Route::get('/preview', [\App\Http\Controllers\BudgetProgrammeExportController::class, 'preview'])
             ->name('preview');
     });

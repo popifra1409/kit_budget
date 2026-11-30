@@ -231,8 +231,8 @@ class RecetteReelleResource extends Resource
                 ->schema([
                     Forms\Components\TextInput::make('montant_constate')
                         ->label('Recette attendue (constatée)')
-                        ->helperText('Créance : facture, prise en charge, convention, subvention notifiée…')
-                        ->numeric()->required()->minValue(1)->prefix('FCFA')
+                        ->helperText('Créance : facture, prise en charge, convention, subvention notifiée… Saisir 0 si aucune facture n\'a été réalisée sur la période.')
+                        ->numeric()->required()->minValue(0)->prefix('FCFA')
                         ->live(onBlur: true)
                         ->afterStateUpdated(function ($state, Get $get, Forms\Set $set) {
                             // À la saisie : encaissé = attendu par défaut (cas le plus fréquent), modifiable
@@ -618,6 +618,7 @@ class RecetteReelleResource extends Resource
                 ->columns(3),
 
             Forms\Components\Section::make('Recettes')
+                ->description('« Attendue » = montant facturé du mois ; saisir 0 lorsqu\'aucune facture n\'a été réalisée.')
                 ->schema([
                     Forms\Components\Repeater::make('recettes')
                         ->label('')
@@ -645,7 +646,7 @@ class RecetteReelleResource extends Resource
 
                             Forms\Components\TextInput::make('montant_constate')
                                 ->label('Attendue')
-                                ->numeric()->required()->minValue(1)
+                                ->numeric()->required()->minValue(0)
                                 ->live(onBlur: true)
                                 ->afterStateUpdated(function ($state, Get $get, Forms\Set $set) {
                                     if ($get('montant') === null || $get('montant') === '') {
@@ -707,7 +708,7 @@ class RecetteReelleResource extends Resource
                         ->addActionLabel('Ajouter une recette')
                         ->cloneable()
                         ->reorderable(false)
-                        ->itemLabel(fn(array $state) => ($state['montant_constate'] ?? null)
+                        ->itemLabel(fn(array $state) => filled($state['montant_constate'] ?? null)
                             ? $f($state['montant_constate']) . ' attendu · ' . $f($state['montant'] ?? 0) . ' encaissé'
                             : 'Nouvelle recette')
                         ->live(),

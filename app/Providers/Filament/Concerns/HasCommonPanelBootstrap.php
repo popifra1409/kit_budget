@@ -21,6 +21,7 @@ use Illuminate\Support\HtmlString;
 
 trait HasCommonPanelBootstrap
 {
+    use AvecRechercheMenu;
     use AvecRetourPortail;
 
     /**
@@ -45,6 +46,10 @@ trait HasCommonPanelBootstrap
             ->renderHook(
                 PanelsRenderHook::SIDEBAR_NAV_START,
                 fn(): HtmlString => $this->lienRetourPortail()
+            )
+            ->renderHook(
+                PanelsRenderHook::SIDEBAR_NAV_START,
+                fn(): HtmlString => $this->renderRechercheMenu()
             )
             ->renderHook(
                 PanelsRenderHook::BODY_END,

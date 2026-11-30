@@ -19,6 +19,9 @@ class EtatRecettesSaisiesService
 
     public const REGROUPEMENTS = ['ligne' => 'Par ligne de recettes', 'debiteur' => 'Par débiteur / payeur', 'chronologique' => 'Chronologique'];
 
+    /** Panier final de l'état « par ligne » : une ligne sans groupe doit rester imprimable. */
+    public const SANS_GROUPE = 'Sans groupe de nomenclature';
+
     /**
      * @param array|null $mois  mois de l'exercice (1..12) ; null = tous
      * @param array|null $ids   recettes précises (impression d'une sélection) ; prioritaire sur les autres filtres
@@ -26,8 +29,15 @@ class EtatRecettesSaisiesService
     public function construire(?int $exerciceId, ?array $mois = null, ?string $du = null, ?string $au = null,
                                string $regroupement = 'ligne', ?int $tiersId = null, ?array $ids = null): array
     {
+        // withTrashed() sur la ligne et la nomenclature : une recette ancienne dont la nomenclature est
+        // passée à la corbeille doit tout de même se ranger dans son groupe, pas en « sans groupe ».
         $recettes = RecetteReelle::query()
-            ->with(['tiers', 'previsionRecetteMensuelle.lignePrevisionRecette'])
+            ->with([
+                'tiers',
+                'previsionRecetteMensuelle.lignePrevisionRecette'        => fn ($q) => $q->withTrashed(),
+                'previsionRecetteMensuelle.lignePrevisionRecette.nomenclature' => fn ($q) => $q->withTrashed(),
+                'previsionRecetteMensuelle.lignePrevisionRecette.nomenclature.groupe',
+            ])
             ->when($ids, fn ($q) => $q->whereIn('id', $ids))
             ->when(!$ids && $exerciceId, fn ($q) => $q->where('exercice_id', $exerciceId))
             ->when(!$ids && $mois, fn ($q) => $q->whereIn('mois', $mois))
@@ -37,27 +47,35 @@ class EtatRecettesSaisiesService
             ->where('statut', '!=', 'prevue')
             ->orderBy('mois')->orderBy('date_recette')->orderBy('numero')
             ->get()
-            ->map(fn ($r) => [
-                'numero'     => $r->numero,
-                'date'       => $r->date_recette,
-                'mois'       => (int) $r->mois,
-                'code'       => $r->code_nomenclature,
-                'ligne'      => $r->previsionRecetteMensuelle?->lignePrevisionRecette?->libelle_nomenclature ?? $r->libelle,
-                'ligne_id'   => $r->previsionRecetteMensuelle?->ligne_prevision_recette_id,
-                'debiteur'   => $r->tiers?->nom ?? $r->payeur ?? '—',
-                'attendu'    => (float) ($r->montant_constate ?? $r->montant),
-                'encaisse'   => (float) $r->montant,
-                'rar'        => (float) $r->reste_a_recouvrer,
-                'mode'       => $r->mode_paiement,
-                'reference'  => $r->reference_paiement,
-                'statut'     => RecetteReelle::STATUTS[$r->statut] ?? $r->statut,
-                'observations' => $r->observations,
-            ]);
+            ->map(function ($r) {
+                $groupe = $r->previsionRecetteMensuelle?->lignePrevisionRecette?->nomenclature?->groupe;
 
-        $groupes = match ($regroupement) {
-            'debiteur'      => $recettes->groupBy('debiteur')->sortKeys(),
-            'chronologique' => $recettes->groupBy(fn ($r) => self::MOIS[$r['mois']] ?? $r['mois']),
-            default         => $recettes->groupBy(fn ($r) => "{$r['code']} — {$r['ligne']}")->sortKeys(),
+                return [
+                    'id'         => $r->id,
+                    'numero'     => $r->numero,
+                    'date'       => $r->date_recette,
+                    'mois'       => (int) $r->mois,
+                    'code'       => $r->code_nomenclature,
+                    'ligne'      => $r->previsionRecetteMensuelle?->lignePrevisionRecette?->libelle_nomenclature ?? $r->libelle,
+                    'ligne_id'   => $r->previsionRecetteMensuelle?->ligne_prevision_recette_id,
+                    'groupe'     => $groupe?->libelle ?? self::SANS_GROUPE,
+                    'groupe_code' => $groupe?->code,
+                    'groupe_ordre' => $groupe?->ordre ?? PHP_INT_MAX,
+                    'debiteur'   => $r->tiers?->nom ?? $r->payeur ?? '—',
+                    'attendu'    => (float) ($r->montant_constate ?? $r->montant),
+                    'encaisse'   => (float) $r->montant,
+                    'rar'        => (float) $r->reste_a_recouvrer,
+                    'mode'       => $r->mode_paiement,
+                    'reference'  => $r->reference_paiement,
+                    'statut'     => RecetteReelle::STATUTS[$r->statut] ?? $r->statut,
+                    'observations' => $r->observations,
+                ];
+            });
+
+        $sections = match ($regroupement) {
+            'debiteur'      => $this->sectionsPlates($recettes->groupBy('debiteur')->sortKeys()),
+            'chronologique' => $this->sectionsPlates($recettes->groupBy(fn ($r) => self::MOIS[$r['mois']] ?? $r['mois'])),
+            default         => $this->sectionsParGroupe($recettes),
         };
 
         return [
@@ -66,13 +84,7 @@ class EtatRecettesSaisiesService
             'periode'      => [$du, $au],
             'regroupement' => self::REGROUPEMENTS[$regroupement] ?? $regroupement,
             'selection'    => (bool) $ids,
-            'groupes'      => $groupes->map(fn (Collection $g) => [
-                'recettes' => $g->values(),
-                'nombre'   => $g->count(),
-                'attendu'  => (float) $g->sum('attendu'),
-                'encaisse' => (float) $g->sum('encaisse'),
-                'rar'      => (float) $g->sum('rar'),
-            ]),
+            'sections'     => $sections,
             'totaux' => [
                 'nombre'   => $recettes->count(),
                 'attendu'  => (float) $recettes->sum('attendu'),
@@ -80,6 +92,59 @@ class EtatRecettesSaisiesService
                 'rar'      => (float) $recettes->sum('rar'),
             ],
             'controle' => $this->controlePrevu($recettes, $exerciceId, $mois),
+        ];
+    }
+
+    /**
+     * Un seul niveau : « Par ligne de recettes » est le seul regroupement à afficher
+     * les bandeaux de groupe de nomenclature ; les autres rendent exactement l'état plat d'avant.
+     *
+     * @return list<array{libelle: ?string, lignes: array}>
+     */
+    protected function sectionsPlates(Collection $groupes): array
+    {
+        return $groupes->map(function (Collection $g, $libelle) {
+            $totaux = $this->totaux($g);
+
+            return ['libelle' => null, 'lignes' => [
+                ['libelle' => (string) $libelle, 'recettes' => $g->values()] + $totaux,
+            ]] + $totaux;
+        })->values()->all();
+    }
+
+    /**
+     * @return list<array{libelle: string, lignes: array}>
+     */
+    protected function sectionsParGroupe(Collection $recettes): array
+    {
+        $parGroupe = [];
+
+        foreach ($recettes->groupBy('groupe') as $libelle => $lignes) {
+            $parGroupe[] = ['libelle' => (string) $libelle, 'ordre' => $lignes->first()['groupe_ordre'], 'recettes' => $lignes];
+        }
+
+        // ordre du groupe, puis libellé ; « sans groupe » porte PHP_INT_MAX et ferme donc l'état.
+        usort($parGroupe, fn (array $a, array $b) => $a['ordre'] <=> $b['ordre'] ?: strcmp($a['libelle'], $b['libelle']));
+
+        return array_map(function (array $groupe) {
+            $lignes = $groupe['recettes']
+                ->groupBy(fn ($r) => "{$r['code']} — {$r['ligne']}")
+                ->sortKeys();
+
+            return ['libelle' => $groupe['libelle'], 'lignes' => $lignes->map(function (Collection $recettes, $libelle) {
+                return ['libelle' => (string) $libelle, 'recettes' => $recettes->values()] + $this->totaux($recettes);
+            })->values()->all()] + $this->totaux($groupe['recettes']);
+        }, $parGroupe);
+    }
+
+    /** @return array{nombre: int, attendu: float, encaisse: float, rar: float} */
+    protected function totaux(Collection $recettes): array
+    {
+        return [
+            'nombre'   => $recettes->count(),
+            'attendu'  => (float) $recettes->sum('attendu'),
+            'encaisse' => (float) $recettes->sum('encaisse'),
+            'rar'      => (float) $recettes->sum('rar'),
         ];
     }
 

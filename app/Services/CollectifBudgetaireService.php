@@ -1,0 +1,269 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\CollectifBudgetaire;
+use App\Models\Engagement;
+use App\Models\LigneBudgetaire;
+use App\Models\LignePrevisionRecette;
+use App\Models\NomenclatureBudgetaire;
+use App\Models\PrevisionRecette;
+use RuntimeException;
+
+/**
+ * Données de l'état « collectif budgétaire », au gabarit du classeur soumis :
+ * fenêtre N-3 … N+1 centrée sur l'année de l'exercice du collectif, nourrie par
+ * les budgets (`lignes_budgetaires`) et les prévisions de recettes
+ * (`lignes_previsions_recettes`) — jamais par `previsions_budget_programme`,
+ * l'écran de saisie des prévisions du budget programme.
+ *
+ * La trame elle-même est partagée avec l'état du budget programme (`EtatBudgetaireGabarit`) :
+ * ici ne vivent que le collectif, sa fenêtre et l'origine de ses montants.
+ */
+class CollectifBudgetaireService extends EtatBudgetaireGabarit
+{
+    public function construire(CollectifBudgetaire|int $collectif): array
+    {
+        $collectif = $collectif instanceof CollectifBudgetaire
+            ? $collectif
+            : CollectifBudgetaire::findOrFail($collectif);
+
+        $exercice = $collectif->exercice;
+        if (! $exercice) {
+            throw new RuntimeException(
+                "Le collectif {$collectif->numero} n'est rattaché à aucun exercice : l'état ne peut pas situer son année."
+            );
+        }
+
+        $n = (int) $exercice->annee;
+        $annees = ['n_3' => $n - 3, 'n_2' => $n - 2, 'n_1' => $n - 1, 'n' => $n, 'n1' => $n + 1];
+        $exercices = $this->exercices($annees);
+        $couvertes = $this->couvertes($annees, $exercices);
+        $bpEnCours = ($n - 1) . '-' . ($n + 1);
+
+        return [
+            'collectif' => [
+                'id'            => $collectif->id,
+                'numero'        => $collectif->numero,
+                'reference'     => $collectif->reference,
+                'libelle'       => $collectif->libelle,
+                'statut'        => $collectif->statut,
+                'date_collectif' => $collectif->date_collectif?->format('d/m/Y'),
+                'date_adoption' => $collectif->date_adoption?->format('d/m/Y'),
+            ],
+            'exercice' => [
+                'id'    => $exercice->id,
+                'annee' => $n,
+                'libelle' => $exercice->libelle,
+            ],
+            'annees'        => $annees,
+            'annees_couvertes' => $couvertes,
+            'bp_anterieure' => ($n - 3) . '-' . ($n - 1),
+            'bp_en_cours'   => $bpEnCours,
+            // Le titre et le cartouche sont des données d'état, pas du texte de gabarit :
+            // la même trame doit pouvoir sortir d'un collectif ou d'un budget programme.
+            'titre_document' => 'COLLECTIF BUDGÉTAIRE ' . $collectif->numero,
+            'cartouche'      => 'Budget Programme ' . $bpEnCours,
+            'note_absentes'  => $this->noteAbsentes($annees, $couvertes),
+            'depenses'      => $this->section('depense', $annees, $exercices, $couvertes),
+            'recettes'      => $this->section('recette', $annees, $exercices, $couvertes),
+            'mouvements'    => $this->mouvementsDetailles($collectif),
+        ];
+    }
+
+    /**
+     * Le plan de colonnes de la feuille : [genre, années portées, libellé d'en-tête].
+     *
+     * Reproduit le classeur soumis, où les deux feuilles n'ont pas la même fenêtre :
+     * 3 années passées pour les dépenses avec un seul taux (celui de la dernière),
+     * 2 années passées pour les recettes avec un taux par année. Une réalisation
+     * n'est jamais demandée pour l'année en cours ni pour les suivantes.
+     */
+    protected function colonnes(string $type, array $annees): array
+    {
+        $colonnes = [
+            ['code', null, 'Imputation'],
+            ['libelle', null, 'Rubrique'],
+        ];
+
+        $passnees = $type === 'depense'
+            ? [$annees['n_3'], $annees['n_2'], $annees['n_1']]
+            : [$annees['n_2'], $annees['n_1']];
+
+        foreach ($passnees as $i => $annee) {
+            $colonnes[] = ['prev', [$annee], 'Prévisions ' . $annee];
+            $colonnes[] = ['real', [$annee], 'Réalisations ' . $annee];
+            if ($type === 'recette' || $i === count($passnees) - 1) {
+                $colonnes[] = ['taux', $annee, '%'];
+            }
+        }
+
+        $colonnes[] = ['prev', [$annees['n']], 'Prévisions ' . $annees['n']];
+        $colonnes[] = ['prev', [$annees['n1']], 'Prévisions ' . $annees['n1']];
+        $colonnes[] = ['total', [$annees['n'], $annees['n1']], 'TOTAL ' . $annees['n'] . '-' . $annees['n1']];
+
+        if ($type === 'depense') {
+            $colonnes[] = ['total', [$annees['n_1'], $annees['n'], $annees['n1']],
+                'TOTAL ' . $annees['n_1'] . '-' . $annees['n'] . '-' . $annees['n1']];
+        }
+
+        return $colonnes;
+    }
+
+    /**
+     * Une année de collectif n'est chiffrable que si son exercice existe : le collectif
+     * redistribue des crédits budgétaires, il n'a pas de prévision saisie hors exercice.
+     */
+    protected function montantsParCode(string $type, int $annee, ?int $exerciceId): array
+    {
+        return $exerciceId === null ? [] : $this->parCode($type, $exerciceId);
+    }
+
+    /**
+     * Prévision et réalisation d'un exercice, agrégées PAR CODE : deux lignes de
+     * nomenclature portant le même code ne peuvent pas diviser le montant de l'état.
+     *
+     * @return array<string, array{prev: float, real: float}>
+     */
+    private function parCode(string $type, int $exerciceId): array
+    {
+        $parId = $type === 'depense'
+            ? $this->montantsDepense($exerciceId)
+            : $this->montantsRecette($exerciceId);
+
+        if ($parId === []) {
+            return [];
+        }
+
+        $libelles = NomenclatureBudgetaire::query()
+            ->where('actif', true)
+            ->where('type', $type)
+            ->whereIn('id', array_keys($parId))
+            ->pluck('code', 'id');
+
+        $parCode = [];
+        foreach ($parId as $nomenclatureId => $montants) {
+            $code = trim((string) ($libelles[$nomenclatureId] ?? ''));
+            if ($code === '') {
+                continue;
+            }
+            if (! isset($parCode[$code])) {
+                $parCode[$code] = ['prev' => 0.0, 'real' => 0.0];
+            }
+            $parCode[$code]['prev'] += $montants['prev'];
+            $parCode[$code]['real'] += $montants['real'];
+        }
+
+        return $parCode;
+    }
+
+    private function montantsDepense(int $exerciceId): array
+    {
+        $lignes = LigneBudgetaire::query()
+            ->whereHas('budget', fn($q) => $q->where('exercice_id', $exerciceId))
+            ->selectRaw('nomenclature_id, '
+                . 'coalesce(sum(coalesce(budget_rectifie, budget_initial, 0)), 0) as prev')
+            ->groupBy('nomenclature_id')
+            ->get();
+
+        $parId = [];
+        foreach ($lignes as $ligne) {
+            $parId[(int) $ligne->nomenclature_id] = ['prev' => (float) $ligne->prev, 'real' => 0.0];
+        }
+
+        $engagements = Engagement::query()
+            ->where('exercice_id', $exerciceId)
+            ->where('statut', 'definitif')
+            ->selectRaw('nomenclature_principale_id as nid, coalesce(sum(montant_engage), 0) as s')
+            ->whereNotNull('nomenclature_principale_id')
+            ->groupBy('nomenclature_principale_id')
+            ->pluck('s', 'nid');
+
+        foreach ($engagements as $nid => $montant) {
+            $id = (int) $nid;
+            $parId[$id] ??= ['prev' => 0.0, 'real' => 0.0];
+            $parId[$id]['real'] += (float) $montant;
+        }
+
+        return $parId;
+    }
+
+    private function montantsRecette(int $exerciceId): array
+    {
+        $previsions = PrevisionRecette::query()->where('exercice_id', $exerciceId)->pluck('id');
+        if ($previsions->isEmpty()) {
+            return [];
+        }
+
+        $lignes = LignePrevisionRecette::query()
+            ->whereIn('prevision_recette_id', $previsions)
+            ->selectRaw('nomenclature_id, '
+                . 'coalesce(sum(coalesce(montant_rectifie, montant_prevu_initial, 0)), 0) as prev, '
+                . 'coalesce(sum(coalesce(montant_recouvre, 0)), 0) as recouvre')
+            ->groupBy('nomenclature_id')
+            ->get();
+
+        $parId = [];
+        foreach ($lignes as $ligne) {
+            $parId[(int) $ligne->nomenclature_id] = [
+                'prev' => (float) $ligne->prev,
+                'real' => (float) $ligne->recouvre,
+            ];
+        }
+
+        return $parId;
+    }
+
+    protected function note(string $type): string
+    {
+        return $type === 'depense'
+            ? 'Prévisions : budget rectifié à défaut de budget initial. Réalisations : engagements définitifs.'
+            : 'Prévisions : montant rectifié à défaut du montant prévu initialement. Réalisations : montants recouvrés.';
+    }
+
+    protected function noteAbsentesPour(array $absentes): string
+    {
+        return 'Les colonnes des années ' . implode(', ', $absentes) . ' restent vides : aucun exercice n\'existe pour '
+            . (count($absentes) > 1 ? 'ces années' : 'cette année')
+            . '. Une année sans exercice n\'est pas chiffrée, et un total qui l\'inclut n\'est pas calculé non plus.';
+    }
+
+    /**
+     * Le détail des mouvements du collectif, par imputation, pour l'annexe du PDF.
+     */
+    private function mouvementsDetailles(CollectifBudgetaire $collectif): array
+    {
+        $detail = [];
+        foreach ($collectif->mouvements()
+            ->with([
+                'ligneDepense.nomenclature', 'ligneRecette.nomenclature',
+                'virementBudgetaire.ligneSource.nomenclature', 'virementBudgetaire.ligneDestination.nomenclature',
+            ])->get() as $mouvement) {
+            $nomenclature = $mouvement->ligneDepense?->nomenclature ?? $mouvement->ligneRecette?->nomenclature;
+            $code    = $nomenclature?->code;
+            $libelle = $nomenclature ? $this->propre((string) $nomenclature->libelle) : null;
+
+            // Un virement ne porte ni ligne de dépense ni ligne de recette : ses imputations
+            // sont celles du virement budgétaire qu'il a généré.
+            if ($mouvement->type === 'virement') {
+                $source      = $mouvement->virementBudgetaire?->ligneSource?->nomenclature;
+                $destination = $mouvement->virementBudgetaire?->ligneDestination?->nomenclature;
+                if ($source || $destination) {
+                    $code    = ($source?->code ?? '?') . ' → ' . ($destination?->code ?? '?');
+                    $libelle = $this->propre(($source?->libelle ?? '') . ' → ' . ($destination?->libelle ?? ''));
+                }
+            }
+
+            $detail[] = [
+                'type'    => $mouvement->type,
+                'code'    => $code,
+                'libelle' => $libelle,
+                'montant' => (float) $mouvement->montant_modification,
+                'motif'   => $mouvement->motif,
+                'statut'  => $mouvement->statut,
+            ];
+        }
+
+        return $detail;
+    }
+}

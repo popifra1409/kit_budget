@@ -42,6 +42,8 @@ class BudgetProgrammePage extends Page
 
     protected function getHeaderActions(): array
     {
+        $porteExport = fn() => (bool) auth()->user()?->can('exporter_budget_programme');
+
         return [
             // ✅ Changer l'année de référence
             Action::make('changer_annee')
@@ -75,13 +77,23 @@ class BudgetProgrammePage extends Page
                 ->color('success')
                 ->url(fn() => route('filament.budget.pages.saisie-previsions-budget-programme-page', ['annee' => $this->anneeRef, 'type' => 'recette'])),
 
-            // ✅ Export Excel
+            // ✅ Export Excel — état au gabarit du classeur soumis
             Action::make('export_excel')
                 ->label('Export Excel')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->color('success')
                 ->url(fn() => route('budget-programme.export.excel', ['annee' => $this->anneeRef]))
-                ->openUrlInNewTab(),
+                ->openUrlInNewTab()
+                ->visible($porteExport),
+
+            // ✅ Export PDF — mêmes tableaux, mêmes cases que l'Excel
+            Action::make('export_pdf')
+                ->label('Export PDF')
+                ->icon('heroicon-o-document-arrow-down')
+                ->color('danger')
+                ->url(fn() => route('budget-programme.export.pdf', ['annee' => $this->anneeRef]))
+                ->openUrlInNewTab()
+                ->visible($porteExport),
 
             // ✅ Reconduire prévisions
             Action::make('reconduire')

@@ -4,8 +4,12 @@ namespace App\Filament\Budget\Resources;
 
 use App\Filament\Budget\Resources\CollectifBudgetaireResource\Pages;
 use App\Filament\Budget\Resources\CollectifBudgetaireResource\RelationManagers\MouvementsRelationManager;
+use App\Exports\CollectifBudgetaireExport;
 use App\Models\CollectifBudgetaire;
 use App\Models\Exercice;
+use App\Models\ParametresStructure;
+use App\Services\CollectifBudgetaireService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
@@ -14,6 +18,7 @@ use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
+use Maatwebsite\Excel\Facades\Excel;
 
 class CollectifBudgetaireResource extends Resource
 {
@@ -318,6 +323,8 @@ class CollectifBudgetaireResource extends Resource
                         ->color('gray')
                         ->action(fn($record) => static::telechargerEtat([$record->id], $record->exercice_id)),
 
+                    ...static::etatConformeActions(Tables\Actions\Action::class),
+
                     // ✅ Défaire une fusion (collectif fusionné encore en projet, sans regroupement)
                     Tables\Actions\Action::make('defaireFusion')
                         ->label('Défaire la fusion')
@@ -460,6 +467,64 @@ class CollectifBudgetaireResource extends Resource
             : 'collectifs_' . count($ids);
 
         return response()->streamDownload(fn() => print($pdf->output()), $nom . '_' . now()->format('Ymd_His') . '.pdf');
+    }
+
+    /**
+     * Les deux boutons de l'état au gabarit du classeur soumis. La classe d'action est passée
+     * parce que la liste et l'en-tête de fiche n'utilisent pas la même.
+     */
+    public static function etatConformeActions(string $classe): array
+    {
+        $porte = fn() => auth()->user()?->can('exporter_collectif_budgetaire');
+
+        return [
+            $classe::make('etatConformeExcel')
+                ->label('État au gabarit (Excel)')
+                ->icon('heroicon-o-table-cells')
+                ->color('success')
+                ->visible($porte)
+                ->action(fn(CollectifBudgetaire $record) => static::telechargerEtatConforme($record, 'xlsx')),
+
+            $classe::make('etatConformePdf')
+                ->label('État au gabarit (PDF)')
+                ->icon('heroicon-o-document-arrow-down')
+                ->color('danger')
+                ->visible($porte)
+                ->action(fn(CollectifBudgetaire $record) => static::telechargerEtatConforme($record, 'pdf')),
+        ];
+    }
+
+    /** ✅ État de collectif au gabarit du classeur soumis : RECETTES puis DÉPENSES, nourri par les budgets et les prévisions. */
+    public static function telechargerEtatConforme(CollectifBudgetaire $collectif, string $format)
+    {
+        try {
+            $donnees = app(CollectifBudgetaireService::class)->construire($collectif);
+        } catch (\RuntimeException $e) {
+            Notification::make()->title('État impossible')->body($e->getMessage())->danger()->persistent()->send();
+            return null;
+        }
+
+        $annee = $donnees['exercice']['annee'];
+        $structure = ParametresStructure::where('actif', true)->first() ?? ParametresStructure::first();
+
+        if ((float) $donnees['depenses']['general'][$annee]['prev'] + (float) $donnees['recettes']['general'][$annee]['prev'] == 0.0) {
+            Notification::make()->title('État rendu sans montants')
+                ->body("Aucun budget ni prévision de recettes n'est rattaché à l'exercice {$annee} : les deux feuilles sortent à zéro.")
+                ->warning()->persistent()->send();
+        }
+
+        $nom = 'COLLECTIF_' . $annee . '_' . $collectif->numero . '_' . now()->format('Ymd_His');
+
+        if ($format === 'xlsx') {
+            return Excel::download(new CollectifBudgetaireExport($donnees, $structure?->sigle ?? 'CHUY'), $nom . '.xlsx');
+        }
+
+        $pdf = Pdf::loadView('pdf.collectif-budgetaire', [
+            'donnees' => $donnees,
+            'structure' => $structure,
+        ])->setPaper('a4', 'landscape');
+
+        return response()->streamDownload(fn() => print($pdf->output()), $nom . '.pdf');
     }
 
     // ========================================

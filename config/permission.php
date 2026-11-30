@@ -328,6 +328,7 @@ return [
                             'valider_collectif_budgetaire',
                             'adopter_collectif_budgetaire',
                             'annuler_collectif_budgetaire',
+                            'exporter_collectif_budgetaire',
                         ],
                     ],
                     'Recettes' => [

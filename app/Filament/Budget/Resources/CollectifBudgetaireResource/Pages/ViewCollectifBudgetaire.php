@@ -147,6 +147,9 @@ class ViewCollectifBudgetaire extends ViewRecord
                 ->icon('heroicon-o-printer')
                 ->color('gray')
                 ->action(fn($record) => CollectifBudgetaireResource::telechargerEtat([$record->id], $record->exercice_id)),
+
+            // ✅ État au gabarit du classeur soumis (RECETTES / DÉPENSES, sans les saisies de prévisions)
+            ...CollectifBudgetaireResource::etatConformeActions(Actions\Action::class),
         ];
     }
 }
