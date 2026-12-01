@@ -131,7 +131,32 @@ class ProgrammeResource extends Resource
                 Forms\Components\Section::make('Informations du Programme')
                     ->schema([
                         Forms\Components\TextInput::make('code')
-                            ->label('Code')->required()->unique(ignoreRecord: true)
+                            ->label('Code')->required()
+                            // Clé de l'exercice, pas du classeur. `unique()` seul interroge la table
+                            // entière, corbeille comprise : il refusait en 2027 le code que la base
+                            // accepte et que la reconduction vient de recopier (2026_12_01_000001).
+                            ->rule(function (callable $get, $record) {
+                                return function (string $attribute, $value, \Closure $fail) use ($get, $record) {
+                                    $exerciceId = $record?->exercice_id
+                                        ?: ($get('exercice_id') ?: Exercice::getActif()?->id);
+
+                                    $doublon = Programme::doublonDeCode(
+                                        $exerciceId ? (int) $exerciceId : null,
+                                        $value === null ? null : (string) $value,
+                                        $record?->id ? (int) $record->id : null
+                                    );
+
+                                    if (!$doublon) {
+                                        return;
+                                    }
+
+                                    $fail("Le code {$value} est déjà pris dans l'exercice "
+                                        . ($doublon->exercice?->annee ?? 'sans exercice')
+                                        . " par le programme n°{$doublon->id} — « {$doublon->libelle} ». "
+                                        . 'Un code par exercice : complétez le programme existant, '
+                                        . 'ou choisissez un autre code.');
+                                };
+                            })
                             // Plus de « P413-01 » : l'exemple à suffixe était le gabarit des
                             // sous-programmes de gestion interne, qui ne se créent plus ici.
                             ->maxLength(50)->placeholder('Ex: 413'),

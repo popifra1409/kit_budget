@@ -433,8 +433,10 @@ class RolePermissionSeeder extends Seeder
                 'enregistrer_avis_ca',
 
                 // ── Cycle de vie de l'exercice (chantier #99) ──
+                // La recopie du classeur d'une année sur l'autre est un acte budgétaire (#99 ②).
                 'elaborer_exercice',
                 'soumettre_arbitrage',
+                'reconduire_exercice',
             ],
             'daaf'
         );
@@ -624,7 +626,14 @@ class RolePermissionSeeder extends Seeder
                 // ── Cycle de vie de l'exercice (chantier #99) ──
                 // L'adoption est enregistrée par le DG, qui arbitre les projections. Le scellement
                 // des chiffres adoptés (étape ③) reste à écrire.
+                //
+                // #99 ② — la tête du cycle reste au DG : il lance l'année adoptée, il la clôt, il la
+                // fait archiver. Aucun rôle fonctionnel ne tenait ces trois-là, si bien que le
+                // classement d'un exercice ne pouvait plus se jouer que par super_admin.
                 'adopter_exercice',
+                'ouvrir_exercice',
+                'cloturer_exercice',
+                'archiver_exercice',
             ],
             'directeur_general'
         );

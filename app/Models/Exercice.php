@@ -69,7 +69,7 @@ class Exercice extends Model
         ],
         'arbitrage' => [
             ['vers' => 'adopte', 'methode' => 'adopter', 'libelle' => 'Enregistrer l\'adoption au conseil', 'permission' => 'adopter_exercice'],
-            ['vers' => 'preparation', 'methode' => 'revenirEnPreparation', 'libelle' => 'Revenir préparer (réajustements)', 'permission' => 'elaborer_exercice'],
+            ['vers' => 'preparation', 'methode' => 'revenirPreparation', 'libelle' => 'Revenir préparer (réajustements)', 'permission' => 'elaborer_exercice'],
         ],
         'adopte' => [
             ['vers' => 'actif', 'methode' => 'activer', 'libelle' => 'Lancer l\'exercice', 'permission' => 'ouvrir_exercice'],
@@ -571,8 +571,14 @@ class Exercice extends Model
         \DB::transaction(function () use ($user) {
             $ancienStatut = $this->statut;
 
-            $this->statut = 'actif';
-            $this->actif = true;
+            // #99 ② — la réouverture ne rend PAS la couronne. `actif = true` ici coiffait
+            // l'exercice en place sans passer ni par `ouvrir_exercice` ni par l'adoption : le hook
+            // `saving` détrônait en silence l'année lancée, et un archive revenait directement en
+            // tête sans conseil. La réouverture est un retour à la table de travail — la saisie
+            // redevient possible — et la relance garde son chemin : préparation → arbitrage →
+            // adoption → lancement, chacun sous sa permission.
+            $this->statut = 'preparation';
+            $this->actif = false;
             $this->date_cloture = null;
             $this->date_archive = null;
             $this->cloture_par = null;
@@ -585,7 +591,7 @@ class Exercice extends Model
                 ->causedBy($user)
                 ->withProperties([
                     'ancien_statut' => $ancienStatut,
-                    'nouveau_statut' => 'actif',
+                    'nouveau_statut' => 'preparation',
                     'action_admin' => true
                 ])
                 ->log("Exercice {$this->annee} rouvert par admin");

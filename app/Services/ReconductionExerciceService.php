@@ -103,10 +103,16 @@ class ReconductionExerciceService
 
     /**
      * Reconduire la nomenclature budgétaire
+     *
+     * LECTURES HORS PORTEE : le filtre global `HasExercice` (config/app.php → filter_by_exercice)
+     * borne toute requête à l'exercice de session. Posé sur la recopie, il rendait le service sourd
+     * aux lignes de la source — il répondait « 0 programme reconduit » comme un succès. Chaque lecture
+     * de l'arbre demande donc `sansExercice()` ; les écritures, elles, posent `exercice_id` en dur.
      */
     protected function reconduireNomenclature(Exercice $exerciceSource, Exercice $exerciceCible): void
     {
-        $nomenclatures = NomenclatureBudgetaire::where('exercice_id', $exerciceSource->id)
+        $nomenclatures = NomenclatureBudgetaire::sansExercice()
+            ->where('exercice_id', $exerciceSource->id)
             ->orderBy('niveau')
             ->orderBy('code')
             ->get();
@@ -139,7 +145,8 @@ class ReconductionExerciceService
         array $options
     ): void {
         // Récupérer les programmes principaux uniquement
-        $programmes = Programme::where('exercice_id', $exerciceSource->id)
+        $programmes = Programme::sansExercice()
+            ->where('exercice_id', $exerciceSource->id)
             ->whereNull('parent_id')
             ->where('niveau', 'programme')
             ->orderBy('code')
@@ -164,6 +171,16 @@ class ReconductionExerciceService
         $nouveau->exercice_id = $exerciceCible->id;
         $nouveau->annee = $exerciceCible->annee;
         $nouveau->parent_id = $parentId;
+
+        // `replicate()` laisse `original` vide : toute colonne est donc « dirty », et la garde
+        // d'étape 4 de `Programme::boot()` refuse `niveau='sous_programme'` dès qu'il est posé par
+        // une écriture neuve. Un parc qui tient encore des sous-programmes hérités voyait la garde
+        // refuser le clone, et le rollBack du service effaçait même le programme recopie : la
+        // reconduction entière était morte. Rendre l'attribut « propre » dit exactement la vérité :
+        // le clone ne CHOISIT pas son niveau, il reçoit celui de la ligne qu'il recopie — et son
+        // rattachement non plus (`parent_id` porte la même garde, sur la même hypothèse).
+        $nouveau->syncOriginalAttributes(['niveau', 'parent_id']);
+
         $nouveau->save();
 
         // Stocker le mapping
@@ -171,14 +188,12 @@ class ReconductionExerciceService
         $this->stats['programmes']++;
 
         // Reconduire les sous-programmes
-        if ($programme->sousProgrammes) {
-            foreach ($programme->sousProgrammes as $sousProgramme) {
-                $this->reconduireProgramme($sousProgramme, $exerciceCible, $options, $nouveau->id);
-            }
+        foreach ($programme->sousProgrammes()->sansExercice()->get() as $sousProgramme) {
+            $this->reconduireProgramme($sousProgramme, $exerciceCible, $options, $nouveau->id);
         }
 
         // Reconduire les actions de ce programme
-        foreach ($programme->actions as $action) {
+        foreach ($programme->actions()->sansExercice()->get() as $action) {
             $this->reconduireAction($action, $exerciceCible, $nouveau->id, $options);
         }
     }
@@ -202,7 +217,7 @@ class ReconductionExerciceService
         $this->stats['actions']++;
 
         // Reconduire les activités
-        foreach ($action->activites as $activite) {
+        foreach ($action->activites()->sansExercice()->get() as $activite) {
             $this->reconduireActivite($activite, $exerciceCible, $nouvelle->id, $options);
         }
     }
@@ -219,14 +234,20 @@ class ReconductionExerciceService
         $nouvelle = $activite->replicate();
         $nouvelle->exercice_id = $exerciceCible->id;
         $nouvelle->action_id = $actionId;
+        // `numero` est une clé globale (`activites_numero_unique`) : recopié tel quel, chaque clone
+        // redemande le numéro de sa source et la contrainte refuse. Mis à null, le hook `creating`
+        // d'`Activite` le fabrique — c'est lui qui connaît le compteur.
+        $nouvelle->numero = null;
         $nouvelle->save();
 
         // Stocker le mapping
         $this->mapping['activites'][$activite->id] = $nouvelle->id;
         $this->stats['activites']++;
 
-        // Reconduire les tâches
-        foreach ($activite->taches as $tache) {
+        // Reconduire les tâches — les RACINES seulement. `Activite::taches()` est un `hasMany` sans
+        // `whereNull('parent_id')` : sans ce filtre la boucle haute prend la sous-tâche pour une
+        // tâche, puis `sousTaches()` la recopie une seconde fois, orpheline de son parent.
+        foreach ($activite->taches()->sansExercice()->whereNull('parent_id')->get() as $tache) {
             $this->reconduireTache($tache, $exerciceCible, $nouvelle->id, $options);
         }
     }
@@ -265,10 +286,8 @@ class ReconductionExerciceService
         $this->stats['taches']++;
 
         // Reconduire les sous-tâches
-        if ($tache->sousTaches) {
-            foreach ($tache->sousTaches as $sousTache) {
-                $this->reconduireTache($sousTache, $exerciceCible, $activiteId, $options, $nouvelle->id);
-            }
+        foreach ($tache->sousTaches()->sansExercice()->get() as $sousTache) {
+            $this->reconduireTache($sousTache, $exerciceCible, $activiteId, $options, $nouvelle->id);
         }
     }
 

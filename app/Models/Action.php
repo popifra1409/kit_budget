@@ -87,13 +87,27 @@ class Action extends Model
                 );
             }
 
-            $codeSp = (string) Programme::withTrashed()->whereKey($sp->programme_budgetaire_id)->value('code');
+            // Les codes sont lus hors scope d'exercice, jamais par `programmeBudgetaire` : la
+            // BelongsTo subit le filtre de la session, et un refus qui nomme un programme vide
+            // est un refus illisible — c'est exactement ce que rendait le message de la recopie.
+            $litCode = fn (?int $id): string => $id === null
+                ? ''
+                : (string) Programme::sansExercice()->withTrashed()->whereKey($id)->value('code');
+
+            $codeSp = $litCode($sp->programme_budgetaire_id);
+            $codeAction = $litCode($action->programme_id);
 
             // Pas de branche « programme_id est nul » : la colonne est NOT NULL en base, et ce
             // n'est pas le garde qui pourrait le savoir mieux que PostgreSQL.
-            if ((int) $sp->programme_budgetaire_id !== (int) $action->programme_id) {
-                $codeAction = (string) Programme::withTrashed()->whereKey($action->programme_id)->value('code');
-
+            //
+            // #99 ② — la tutelle se juge au CODE, pas à la ligne. `sous_programmes_ep` n'a pas de
+            // colonne `exercice_id` : il décompose le plan stratégique de l'hôpital une fois pour
+            // toutes, alors que `programme_budgetaire_id` pointe une ligne de programme, qui est
+            // désormais une clé D'EXERCICE (2026_12_01_000001). Comparer les lignes condamnait
+            // chaque action recopiée : le « 410 » de 2027 n'est pas la ligne du « 410 » de 2026, et
+            // la recopie du classeur entier mourait sur ce garde. À l'intérieur d'un exercice le
+            // code est unique — la règle est donc la même tant qu'on ne change pas d'année.
+            if ($codeSp === '' || $codeSp !== $codeAction) {
                 throw new \InvalidArgumentException(
                     "« {$sp->code} » décompose le programme « $codeSp », pas le programme « $codeAction » "
                         . "de cette action. Une action se range sous le sous-programme de l'EP qui décompose son propre programme."

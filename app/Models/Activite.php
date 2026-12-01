@@ -83,9 +83,22 @@ class Activite extends Model
     public static function genererNumero(): string
     {
         $annee = now()->year;
-        $dernier = static::withTrashed()->whereYear('created_at', $annee)->whereNotNull('numero')->count();
 
-        return sprintf('ACT-%d-%05d', $annee, $dernier + 1);
+        // #99 ② — `activites_numero_unique` est une clé GLOBALE, la lecture devait l'être aussi :
+        // portée par le scope d'exercice, la requête ne voyait que le classeur de la session, et une
+        // recopie vers un autre exercice recomptait 89 lignes à chaque clone — même `numero` redemandé,
+        // deuxième insert KO (`ACT-2026-00090` sur HGY).
+        // Le maximum rendu, pas le nombre de lignes : une activité supprimée durement, un numéro saisi
+        // à la main ou une ligne née sous un autre `created_at` font un trou, et un trou fait redemander
+        // un numéro déjà posé.
+        $max = static::withoutGlobalScope('exercice')->withTrashed()
+            ->whereYear('created_at', $annee)
+            ->whereNotNull('numero')
+            ->pluck('numero')
+            ->map(fn ($n) => preg_match('/-(\d+)$/', trim((string) $n), $m) ? (int) $m[1] : 0)
+            ->max() ?? 0;
+
+        return sprintf('ACT-%d-%05d', $annee, $max + 1);
     }
 
     /**

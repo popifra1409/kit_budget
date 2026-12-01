@@ -79,6 +79,35 @@ class Programme extends Model
     }
 
     /**
+     * Le programme qui porte déjà ce code dans le même exercice.
+     *
+     * Le code est la clé métier de l'exercice — « 410 » revient chaque année, et la reconduction
+     * le recopie tel quel (migration 2026_12_01_000001). La requête sort donc du filtre global
+     * `HasExercice` pour comparer exercice par exercice, sinon elle ne verrait que les lignes de
+     * la session et confirmerait une unicité qu'elle n'a pas regardée.
+     */
+    public static function doublonDeCode(
+        ?int $exerciceId,
+        ?string $code,
+        ?int $excepteurId = null
+    ): ?self {
+        if (blank($code)) {
+            return null;
+        }
+
+        return static::sansExercice()
+            ->when(
+                filled($exerciceId),
+                fn ($q) => $q->where('exercice_id', $exerciceId),
+                fn ($q) => $q->whereNull('exercice_id')
+            )
+            ->where('code', $code)
+            ->when($excepteurId, fn ($q) => $q->where('id', '!=', $excepteurId))
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
      * Relation : Objectif principal du programme
      */
     public function objectifsPrincipaux(): HasMany

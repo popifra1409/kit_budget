@@ -235,24 +235,22 @@ class ExerciceResource extends Resource
                                     ?: 'Aucune — exercice clos')
                                 : 'Depuis la liste : Ouvrir la préparation → Soumettre à l\'arbitrage → '
                                     . "Adopter au conseil → Lancer l'exercice"),
-
-                        Forms\Components\Placeholder::make('verrou_saisie')
-                            ->label('Saisie')
-                            ->visible(fn (?Exercice $record) => $record && $record->estLectureSeule())
-                            ->content(fn (?Exercice $record) => $record?->motifVerrou()),
                     ])
                     ->columns(2),
 
                 Forms\Components\Section::make('Reconduction')
-                    ->description('Lier cet exercice à un exercice source pour reconduction')
+                    ->description('Lien posé par l\'action « Reconduire », pas par la fiche')
                     ->schema([
-                        Forms\Components\Select::make('exercice_source_id')
+                        // #99 ② — `exercice_source_id` n'est pas une saisie : c'est la trace de la
+                        // recopie, et le service le pose avec `reconduction_effectuee` après avoir
+                        // vérifié la cible. Le laisser éditable permettait de déclarer qu'un classeur
+                        // vient d'un exercice archivé sans rien recopier ni passer la garde du service.
+                        Forms\Components\Placeholder::make('exercice_source_affiche')
                             ->label('Exercice source')
-                            ->relationship('exerciceSource', 'libelle')
-                            ->searchable()
-                            ->preload()
-                            ->placeholder('Aucun (nouvel exercice)')
-                            ->helperText('Exercice depuis lequel les données seront reconduites'),
+                            ->content(fn (?Exercice $record) => $record?->exerciceSource
+                                ? "↩︎ {$record->exerciceSource->libelle} ({$record->exerciceSource->annee})"
+                                : '— Aucun (nouvel exercice)')
+                            ->helperText('Se remplit par l\'action « Reconduire » depuis la liste des exercices'),
 
                         Forms\Components\Toggle::make('reconduction_effectuee')
                             ->label('Reconduction effectuée')
@@ -597,7 +595,7 @@ class ExerciceResource extends Resource
                         )
                         ->requiresConfirmation()
                         ->modalHeading('Rouvrir cet exercice ?')
-                        ->modalDescription('⚠️ Action réservée aux administrateurs. L\'exercice redeviendra actif.')
+                        ->modalDescription("⚠️ Action réservée aux administrateurs. L'exercice redescend en préparation : il retrouve ses chiffres, pas la couronne de l'année en cours.")
                         ->action(function ($record) {
                             try {
                                 $record->rouvrir(auth()->user());
@@ -605,7 +603,7 @@ class ExerciceResource extends Resource
                                 Notification::make()
                                     ->title('Exercice rouvert')
                                     ->info()
-                                    ->body("L'exercice {$record->annee} a été rouvert")
+                                    ->body("L'exercice {$record->annee} est revenu en préparation — il ne reprend la couronne qu'après arbitrage, adoption et lancement.")
                                     ->send();
                             } catch (\Exception $e) {
                                 Notification::make()
