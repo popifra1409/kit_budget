@@ -10,11 +10,25 @@ use App\Models\Tache;
 use App\Models\NomenclatureBudgetaire;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Eloquent\Model;
 
 class ReconductionExerciceService
 {
     protected array $mapping = [];
     protected array $stats = [
+        'programmes' => 0,
+        'actions' => 0,
+        'activites' => 0,
+        'taches' => 0,
+        'nomenclatures' => 0,
+    ];
+
+    /**
+     * Lignes de la source déjà présentes dans la cible, donc recopiées une seconde fois.
+     * Tenu à part de `stats` : un relancement qui ne RAMÈNE RIEN est un succès incrémental, pas une
+     * recopie, et l'opérateur doit pouvoir lire les deux nombres séparément.
+     */
+    protected array $dejaRecopies = [
         'programmes' => 0,
         'actions' => 0,
         'activites' => 0,
@@ -47,6 +61,7 @@ class ReconductionExerciceService
             'taches' => 0,
             'nomenclatures' => 0,
         ];
+        $this->dejaRecopies = array_fill_keys(array_keys($this->dejaRecopies), 0);
 
         // Garde du cycle de vie : la recopie ne peut atterrir que dans un exercice non lancé,
         // ni verrouillé par l'arbitrage ou l'adoption. Le modal de l'écran et la commande console
@@ -88,6 +103,7 @@ class ReconductionExerciceService
             return [
                 'success' => true,
                 'stats' => $this->stats,
+                'deja_recopies' => $this->dejaRecopies,
                 'message' => $this->getMessageSucces(),
             ];
         } catch (\Exception $e) {
@@ -99,6 +115,65 @@ class ReconductionExerciceService
                 'stats' => $this->stats,
             ];
         }
+    }
+
+    /**
+     * La ligne déjà présente dans la cible pour cette ligne source, ou null si elle reste à créer.
+     *
+     * Deux niveaux de reconnaissance, dans cet ordre :
+     *  1. `reconduit_de_id` — la provenance posée par ce service. C'est le SEUL test fiable là où le
+     *     code n'est pas une clé : 9 groupes de tâches partagent (activité, parent, code) sur les 208
+     *     lignes vivantes de kit_budget_HGY, et une relance indexée sur le code prendrait l'un des
+     *     jumeaux pour l'autre — donc perdrait une ligne source sans le dire.
+     *  2. À défaut, la clé métier `$cle`. Une seule ligne la porte : c'est le clone recopié avant la
+     *     colonne de provenance ; on lui pose sa provenance (adoption) et on le réutilise. Deux ou
+     *     plus : on ne devine pas, on refuse en nommant la clé et les identifiants — le `rollBack()`
+     *     de `reconduire()` laisse alors la cible telle quelle, et l'opérateur sait quoi trier.
+     *
+     * Les cinq modèles portent `SoftDeletes`, donc un clone jeté en corbeille n'est PAS reconnu : son
+     * code est libre (les deux clefs uniques sont partielles `WHERE deleted_at IS NULL`) et la recopie
+     * en fabrique un neuf. Effacer un clone est un choix, pas une ligne à ressusciter.
+     *
+     * Note Postgres : `where('parent_id', null)` compile en `IS NULL`, ce qui est exactement le
+     * parent cherché pour une racine — ce n'est pas une comparaison à valeur qui serait toujours fausse.
+     */
+    protected function dejaRecopie(string $modele, int $sourceId, int $exerciceCible, array $cle): ?Model
+    {
+        $clone = $modele::sansExercice()
+            ->where('exercice_id', $exerciceCible)
+            ->where('reconduit_de_id', $sourceId)
+            ->first();
+
+        if ($clone) {
+            return $clone;
+        }
+
+        $candidats = $modele::sansExercice()
+            ->where('exercice_id', $exerciceCible)
+            ->where($cle)
+            ->orderBy('id')
+            ->get();
+
+        if ($candidats->count() > 1) {
+            throw new \RuntimeException(
+                'Relance refusée : ' . $candidats->count() . ' lignes de ' . class_basename($modele)
+                . " portent la même clé dans l'exercice cible (" . json_encode($cle)
+                . ', ids ' . $candidats->pluck('id')->implode(', ') . ') et aucune ne porte sa '
+                . 'provenance. Laquelle recopie la ligne source n°' . $sourceId . ' ? '
+                . 'Laissez-en une seule, ou renseignez « reconduit_de_id ».'
+            );
+        }
+
+        $adoptee = $candidats->first();
+
+        if ($adoptee) {
+            // La clé métier désigne la ligne, la provenance dit laquelle elle recopiait : sans ce
+            // tampon, la passe suivante re-tomberait dans l'ambiguïté qu'on vient de refuser.
+            $adoptee->reconduit_de_id = $sourceId;
+            $adoptee->save();
+        }
+
+        return $adoptee;
     }
 
     /**
@@ -118,10 +193,24 @@ class ReconductionExerciceService
             ->get();
 
         foreach ($nomenclatures as $nomenclature) {
+            $existe = $this->dejaRecopie(
+                NomenclatureBudgetaire::class,
+                (int) $nomenclature->id,
+                (int) $exerciceCible->id,
+                ['code' => $nomenclature->code, 'type' => $nomenclature->type]
+            );
+
+            if ($existe) {
+                $this->mapping['nomenclatures'][$nomenclature->id] = $existe->id;
+                $this->dejaRecopies['nomenclatures']++;
+                continue;
+            }
+
             $nouvelle = $nomenclature->replicate();
             $nouvelle->exercice_id = $exerciceCible->id;
             $nouvelle->exercice = $exerciceCible->annee;
             $nouvelle->version = 1;
+            $nouvelle->reconduit_de_id = $nomenclature->id;
 
             // Gérer le parent (mapping)
             if ($nomenclature->parent_id) {
@@ -166,35 +255,50 @@ class ReconductionExerciceService
         array $options,
         ?int $parentId = null
     ): void {
-        // Dupliquer le programme
-        $nouveau = $programme->replicate();
-        $nouveau->exercice_id = $exerciceCible->id;
-        $nouveau->annee = $exerciceCible->annee;
-        $nouveau->parent_id = $parentId;
+        // Dupliquer le programme — ou retrouver celui que la passe précédente a déjà posé.
+        $clone = $this->dejaRecopie(
+            Programme::class,
+            (int) $programme->id,
+            (int) $exerciceCible->id,
+            ['code' => $programme->code]
+        );
 
-        // `replicate()` laisse `original` vide : toute colonne est donc « dirty », et la garde
-        // d'étape 4 de `Programme::boot()` refuse `niveau='sous_programme'` dès qu'il est posé par
-        // une écriture neuve. Un parc qui tient encore des sous-programmes hérités voyait la garde
-        // refuser le clone, et le rollBack du service effaçait même le programme recopie : la
-        // reconduction entière était morte. Rendre l'attribut « propre » dit exactement la vérité :
-        // le clone ne CHOISIT pas son niveau, il reçoit celui de la ligne qu'il recopie — et son
-        // rattachement non plus (`parent_id` porte la même garde, sur la même hypothèse).
-        $nouveau->syncOriginalAttributes(['niveau', 'parent_id']);
+        if ($clone) {
+            $this->mapping['programmes'][$programme->id] = $clone->id;
+            $this->dejaRecopies['programmes']++;
+        } else {
+            $nouveau = $programme->replicate();
+            $nouveau->exercice_id = $exerciceCible->id;
+            $nouveau->annee = $exerciceCible->annee;
+            $nouveau->parent_id = $parentId;
+            $nouveau->reconduit_de_id = $programme->id;
 
-        $nouveau->save();
+            // `replicate()` laisse `original` vide : toute colonne est donc « dirty », et la garde
+            // d'étape 4 de `Programme::boot()` refuse `niveau='sous_programme'` dès qu'il est posé par
+            // une écriture neuve. Un parc qui tient encore des sous-programmes hérités voyait la garde
+            // refuser le clone, et le rollBack du service effaçait même le programme recopie : la
+            // reconduction entière était morte. Rendre l'attribut « propre » dit exactement la vérité :
+            // le clone ne CHOISIT pas son niveau, il reçoit celui de la ligne qu'il recopie — et son
+            // rattachement non plus (`parent_id` porte la même garde, sur la même hypothèse).
+            $nouveau->syncOriginalAttributes(['niveau', 'parent_id']);
 
-        // Stocker le mapping
-        $this->mapping['programmes'][$programme->id] = $nouveau->id;
-        $this->stats['programmes']++;
+            $nouveau->save();
 
-        // Reconduire les sous-programmes
+            // Stocker le mapping
+            $this->mapping['programmes'][$programme->id] = $nouveau->id;
+            $this->stats['programmes']++;
+            $clone = $nouveau;
+        }
+
+        // Reconduire les sous-programmes — TOUJOURS, même sur un programme adopté : c'est ce qui rend
+        // la relance incrémenteuse (l'enfant ajouté après coup dans la source doit passer).
         foreach ($programme->sousProgrammes()->sansExercice()->get() as $sousProgramme) {
-            $this->reconduireProgramme($sousProgramme, $exerciceCible, $options, $nouveau->id);
+            $this->reconduireProgramme($sousProgramme, $exerciceCible, $options, $clone->id);
         }
 
         // Reconduire les actions de ce programme
         foreach ($programme->actions()->sansExercice()->get() as $action) {
-            $this->reconduireAction($action, $exerciceCible, $nouveau->id, $options);
+            $this->reconduireAction($action, $exerciceCible, $clone->id, $options);
         }
     }
 
@@ -207,18 +311,32 @@ class ReconductionExerciceService
         int $programmeId,
         array $options
     ): void {
-        $nouvelle = $action->replicate();
-        $nouvelle->exercice_id = $exerciceCible->id;
-        $nouvelle->programme_id = $programmeId;
-        $nouvelle->save();
+        $clone = $this->dejaRecopie(
+            Action::class,
+            (int) $action->id,
+            (int) $exerciceCible->id,
+            ['programme_id' => $programmeId, 'code' => $action->code]
+        );
 
-        // Stocker le mapping
-        $this->mapping['actions'][$action->id] = $nouvelle->id;
-        $this->stats['actions']++;
+        if ($clone) {
+            $this->mapping['actions'][$action->id] = $clone->id;
+            $this->dejaRecopies['actions']++;
+        } else {
+            $nouvelle = $action->replicate();
+            $nouvelle->exercice_id = $exerciceCible->id;
+            $nouvelle->programme_id = $programmeId;
+            $nouvelle->reconduit_de_id = $action->id;
+            $nouvelle->save();
+
+            // Stocker le mapping
+            $this->mapping['actions'][$action->id] = $nouvelle->id;
+            $this->stats['actions']++;
+            $clone = $nouvelle;
+        }
 
         // Reconduire les activités
         foreach ($action->activites()->sansExercice()->get() as $activite) {
-            $this->reconduireActivite($activite, $exerciceCible, $nouvelle->id, $options);
+            $this->reconduireActivite($activite, $exerciceCible, $clone->id, $options);
         }
     }
 
@@ -231,24 +349,38 @@ class ReconductionExerciceService
         int $actionId,
         array $options
     ): void {
-        $nouvelle = $activite->replicate();
-        $nouvelle->exercice_id = $exerciceCible->id;
-        $nouvelle->action_id = $actionId;
-        // `numero` est une clé globale (`activites_numero_unique`) : recopié tel quel, chaque clone
-        // redemande le numéro de sa source et la contrainte refuse. Mis à null, le hook `creating`
-        // d'`Activite` le fabrique — c'est lui qui connaît le compteur.
-        $nouvelle->numero = null;
-        $nouvelle->save();
+        $clone = $this->dejaRecopie(
+            Activite::class,
+            (int) $activite->id,
+            (int) $exerciceCible->id,
+            ['action_id' => $actionId, 'code' => $activite->code]
+        );
 
-        // Stocker le mapping
-        $this->mapping['activites'][$activite->id] = $nouvelle->id;
-        $this->stats['activites']++;
+        if ($clone) {
+            $this->mapping['activites'][$activite->id] = $clone->id;
+            $this->dejaRecopies['activites']++;
+        } else {
+            $nouvelle = $activite->replicate();
+            $nouvelle->exercice_id = $exerciceCible->id;
+            $nouvelle->action_id = $actionId;
+            $nouvelle->reconduit_de_id = $activite->id;
+            // `numero` est une clé globale (`activites_numero_unique`) : recopié tel quel, chaque clone
+            // redemande le numéro de sa source et la contrainte refuse. Mis à null, le hook `creating`
+            // d'`Activite` le fabrique — c'est lui qui connaît le compteur.
+            $nouvelle->numero = null;
+            $nouvelle->save();
+
+            // Stocker le mapping
+            $this->mapping['activites'][$activite->id] = $nouvelle->id;
+            $this->stats['activites']++;
+            $clone = $nouvelle;
+        }
 
         // Reconduire les tâches — les RACINES seulement. `Activite::taches()` est un `hasMany` sans
         // `whereNull('parent_id')` : sans ce filtre la boucle haute prend la sous-tâche pour une
         // tâche, puis `sousTaches()` la recopie une seconde fois, orpheline de son parent.
         foreach ($activite->taches()->sansExercice()->whereNull('parent_id')->get() as $tache) {
-            $this->reconduireTache($tache, $exerciceCible, $nouvelle->id, $options);
+            $this->reconduireTache($tache, $exerciceCible, $clone->id, $options);
         }
     }
 
@@ -262,32 +394,49 @@ class ReconductionExerciceService
         array $options,
         ?int $parentId = null
     ): void {
-        $nouvelle = $tache->replicate();
-        $nouvelle->exercice_id = $exerciceCible->id;
-        $nouvelle->activite_id = $activiteId;
-        $nouvelle->parent_id = $parentId;
+        // La clé d'une tâche est (activité, parent, code) : le code seul ne suffit pas, `T1` désigne
+        // une trentaine de lignes du parc. La provenance tranche de toute façon quand deux tâches du
+        // même parent portent le même code (mesuré : 9 groupes sur 208 lignes vivantes).
+        $clone = $this->dejaRecopie(
+            Tache::class,
+            (int) $tache->id,
+            (int) $exerciceCible->id,
+            ['activite_id' => $activiteId, 'parent_id' => $parentId, 'code' => $tache->code]
+        );
 
-        // Ajuster les montants si demandé
-        if ($options['ajuster_montants'] && $options['pourcentage_ajustement'] != 0) {
-            $facteur = 1 + ($options['pourcentage_ajustement'] / 100);
-            $nouvelle->ae = $tache->ae * $facteur;
-            $nouvelle->cp = $tache->cp * $facteur;
+        if ($clone) {
+            $this->mapping['taches'][$tache->id] = $clone->id;
+            $this->dejaRecopies['taches']++;
+        } else {
+            $nouvelle = $tache->replicate();
+            $nouvelle->exercice_id = $exerciceCible->id;
+            $nouvelle->activite_id = $activiteId;
+            $nouvelle->parent_id = $parentId;
+            $nouvelle->reconduit_de_id = $tache->id;
+
+            // Ajuster les montants si demandé
+            if ($options['ajuster_montants'] && $options['pourcentage_ajustement'] != 0) {
+                $facteur = 1 + ($options['pourcentage_ajustement'] / 100);
+                $nouvelle->ae = $tache->ae * $facteur;
+                $nouvelle->cp = $tache->cp * $facteur;
+            }
+
+            // Mapper la nomenclature si elle a été reconduite
+            if ($tache->nomenclature_id && isset($this->mapping['nomenclatures'][$tache->nomenclature_id])) {
+                $nouvelle->nomenclature_id = $this->mapping['nomenclatures'][$tache->nomenclature_id];
+            }
+
+            $nouvelle->save();
+
+            // Stocker le mapping
+            $this->mapping['taches'][$tache->id] = $nouvelle->id;
+            $this->stats['taches']++;
+            $clone = $nouvelle;
         }
-
-        // Mapper la nomenclature si elle a été reconduite
-        if ($tache->nomenclature_id && isset($this->mapping['nomenclatures'][$tache->nomenclature_id])) {
-            $nouvelle->nomenclature_id = $this->mapping['nomenclatures'][$tache->nomenclature_id];
-        }
-
-        $nouvelle->save();
-
-        // Stocker le mapping
-        $this->mapping['taches'][$tache->id] = $nouvelle->id;
-        $this->stats['taches']++;
 
         // Reconduire les sous-tâches
         foreach ($tache->sousTaches()->sansExercice()->get() as $sousTache) {
-            $this->reconduireTache($sousTache, $exerciceCible, $activiteId, $options, $nouvelle->id);
+            $this->reconduireTache($sousTache, $exerciceCible, $activiteId, $options, $clone->id);
         }
     }
 
@@ -306,7 +455,28 @@ class ReconductionExerciceService
             $message .= "- {$this->stats['nomenclatures']} nomenclature(s)\n";
         }
 
+        // Une relance qui ne RAMÈNE rien doit se lire comme telle : « succès » seul ne distinguait
+        // pas 0 ligne recopiée de 5 000 (défaut I6b), et l'opérateur ne savait pas si sa seconde
+        // passe avait travaillé.
+        $deja = array_filter($this->dejaRecopies);
+        if ($deja !== []) {
+            $message .= '- déjà en place, non recopiés : '
+                . implode(', ', array_map(
+                    fn ($nom, $nb) => "$nb $nom",
+                    array_keys($deja),
+                    array_values($deja)
+                )) . "\n";
+        }
+
         return $message;
+    }
+
+    /**
+     * Obtenir les lignes de la source déjà présentes dans la cible (relance incrémente).
+     */
+    public function getDejaRecopies(): array
+    {
+        return $this->dejaRecopies;
     }
 
     /**
