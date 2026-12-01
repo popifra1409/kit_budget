@@ -69,7 +69,7 @@ class Exercice extends Model
         ],
         'arbitrage' => [
             ['vers' => 'adopte', 'methode' => 'adopter', 'libelle' => 'Enregistrer l\'adoption au conseil', 'permission' => 'adopter_exercice'],
-            ['vers' => 'preparation', 'methode' => 'revenirPreparation', 'libelle' => 'Revenir préparer (réajustements)', 'permission' => 'elaborer_exercice'],
+            ['vers' => 'preparation', 'methode' => 'revenirEnPreparation', 'libelle' => 'Revenir préparer (réajustements)', 'permission' => 'elaborer_exercice'],
         ],
         'adopte' => [
             ['vers' => 'actif', 'methode' => 'activer', 'libelle' => 'Lancer l\'exercice', 'permission' => 'ouvrir_exercice'],
