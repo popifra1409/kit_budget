@@ -48,7 +48,7 @@ class ReconduireExerciceCommand extends Command
         $options = $this->prepareOptions();
 
         // 4. Afficher l'aperçu
-        $this->afficherApercu($exerciceSource, $options);
+        $this->afficherApercu($exerciceSource, $exerciceCible, $options);
 
         // 5. Demander confirmation (sauf en mode auto)
         if (!$this->option('auto')) {
@@ -173,7 +173,10 @@ class ReconduireExerciceCommand extends Command
         }
 
         $this->info("✓ Source : {$exerciceSource->annee} ({$exerciceSource->getBadgeStatut()})");
-        $this->info("✓ Cible : {$exerciceCible->annee} ({$exerciceCible->getBadgeStatut()})");
+        // La cible est CHOISIE pour l'opérateur en mode auto : sans le marqueur, une cible déjà
+        // conduite s'annonçait comme un classeur neuf (défaut E4 de ②.4).
+        $this->info("✓ Cible : {$exerciceCible->annee} ({$exerciceCible->getBadgeStatut()})"
+            . " — {$exerciceCible->motifReconduction($exerciceSource)}");
         $this->newLine();
 
         return [$exerciceSource, $exerciceCible];
@@ -206,37 +209,37 @@ class ReconduireExerciceCommand extends Command
     {
         $this->info('📋 EXERCICES :');
         $this->table(
-            ['Type', 'Année', 'Libellé', 'Statut'],
+            ['Type', 'Année', 'Libellé', 'Statut', 'Passe annoncée'],
             [
-                ['Source', $source->annee, $source->libelle, $source->getBadgeStatut()],
-                ['Cible', $cible->annee, $cible->libelle, $cible->getBadgeStatut()],
+                ['Source', $source->annee, $source->libelle, $source->getBadgeStatut(), '—'],
+                ['Cible', $cible->annee, $cible->libelle, $cible->getBadgeStatut(), $cible->motifReconduction($source)],
             ]
         );
         $this->newLine();
     }
 
     /**
-     * Afficher l'aperçu de ce qui sera reconduit
+     * Afficher l'aperçu de ce qui sera reconduit, des deux côtés du classeur.
      */
-    protected function afficherApercu(Exercice $source, array $options): void
+    protected function afficherApercu(Exercice $source, Exercice $cible, array $options): void
     {
         $this->info('📊 APERÇU DE LA RECONDUCTION :');
         $this->newLine();
 
         // Compter les éléments
-        $stats = [
-            'Programmes' => \App\Models\Programme::where('exercice_id', $source->id)->count(),
-            'Actions' => \App\Models\Action::where('exercice_id', $source->id)->count(),
-            'Activités' => \App\Models\Activite::where('exercice_id', $source->id)->count(),
-            'Tâches' => \App\Models\Tache::where('exercice_id', $source->id)->count(),
+        $types = [
+            'Programmes' => \App\Models\Programme::class,
+            'Actions' => \App\Models\Action::class,
+            'Activités' => \App\Models\Activite::class,
+            'Tâches' => \App\Models\Tache::class,
         ];
 
         if ($options['reconduire_nomenclature']) {
-            $stats['Nomenclatures'] = \App\Models\NomenclatureBudgetaire::where('exercice_id', $source->id)->count();
+            $types['Nomenclatures'] = \App\Models\NomenclatureBudgetaire::class;
         }
 
-        foreach ($stats as $type => $count) {
-            $this->line("  • {$type} : {$count}");
+        foreach ($types as $type => $modele) {
+            $this->line("  • {$type} : " . ReconductionExerciceService::apercuLignes($modele, $source, $cible));
         }
 
         $this->newLine();
@@ -253,16 +256,23 @@ class ReconduireExerciceCommand extends Command
      */
     protected function afficherResultat(array $resultat, Exercice $source, Exercice $cible): void
     {
-        $this->info('╔══════════════════════════════════════════════════╗');
-        $this->info('║   ✅ RECONDUCTION RÉUSSIE !                     ║');
-        $this->info('╚══════════════════════════════════════════════════╝');
+        $stats = $resultat['stats'];
+        $deja = array_filter($resultat['deja_recopies'] ?? []);
+        $dejaTotal = array_sum($deja);
+
+        // Une seconde passe qui ne ramène que des lignes déjà en place n'est pas une recopie : le
+        // titre doit le dire, sinon « RÉUSSIE » laissait croire que le classeur venait d'être rempli.
+        $titre = $dejaTotal > 0 ? '✅ RELANCE INCRÉMENTALE TERMINÉE' : '✅ RECONDUCTION RÉUSSIE !';
+
+        $this->info('╔' . str_repeat('═', 50) . '╗');
+        $this->info('║    ' . mb_str_pad($titre, 46) . '║');
+        $this->info('╚' . str_repeat('═', 50) . '╝');
         $this->newLine();
 
         $this->info("Exercice {$source->annee} → {$cible->annee}");
         $this->newLine();
 
-        $stats = $resultat['stats'];
-        $this->info('📊 ÉLÉMENTS RECONDUITS :');
+        $this->info('📊 ÉLÉMENTS RECOPIÉS :');
         $this->line("  • Programmes : {$stats['programmes']}");
         $this->line("  • Actions : {$stats['actions']}");
         $this->line("  • Activités : {$stats['activites']}");
@@ -270,6 +280,14 @@ class ReconduireExerciceCommand extends Command
 
         if ($stats['nomenclatures'] > 0) {
             $this->line("  • Nomenclatures : {$stats['nomenclatures']}");
+        }
+
+        if ($dejaTotal > 0) {
+            $this->newLine();
+            $this->info('🔁 DÉJÀ EN PLACE, NON RECOPIÉS :');
+            foreach ($deja as $type => $nb) {
+                $this->line("  • {$type} : {$nb}");
+            }
         }
 
         $this->newLine();

@@ -26,9 +26,13 @@ use RuntimeException;
  *      indicateur laissé au sous-programme n’apparaît jamais dans ces deux colonnes. L’écriture
  *      passe donc par `$activite->indicateurs()`, qui résout l’alias tout seul.
  *   2. `indicateurs.code` est UNIQUE en global (pas par propriétaire) : les codes sont alloués à
- *      l’exécution, `withTrashed()` compris, à la suite des IND01 à IND17 déjà posés.
- *   3. Mode additif : rien n’écrase. Une colonne déjà renseignée, un extrant ou un indicateur
- *      déjà présent (sur le libellé) est sauté, jamais modifié ni supprimé.
+ *      l’exécution, `withTrashed()` compris, à la suite des IND déjà posés — IND117 en base de
+ *      production, donc la série démarre à IND118.
+ *   3. Mode additif, JAMAIS DUPLICATA : une colonne déjà renseignée est sautée ; et si l’activité
+ *      porte DÉJÀ au moins un extrant (respectivement un indicateur), tous ceux prévus pour elle
+ *      sont passés, même sous une autre formulation. La base de production a sa propre wording sur
+ *      12 extrants et 5 indicateurs : poser la nôtre en plus ferait deux lignes de même sens dans
+ *      le rapport. Les lignes ainsi écartées sont imprimées à la fin, jamais tues.
  *
  * Baseline : `valeur_reference` reste NULL (marquée « à sourcer ») sauf pour les activités
  * nouvelles où partir de zéro est une donnée certaine (0). La source à consulter est écrite dans
@@ -45,8 +49,15 @@ use RuntimeException;
  * `created_by` reste NULL (aucune session d’authentification en CLI) : les lignes injectées ne sont
  * attribuées à personne, contrairement à une saisie à l’écran.
  *
- * Lancement (HGY) :
- *   DB_DATABASE=kit_budget_HGY php artisan db:seed --class=PlanificationActivitesHgySeeder
+ * Parc audité : `kit_budget` (la base de production). Les 87 lignes à `numero` y tombent sur les
+ * mêmes identifiants que lors de l’audit ; les 6 activités héritées ont été RENOMMÉES en base, leurs
+ * empreintes `lib` portent donc la wording de production (#2 « Réhabiliter… », #4 « Améliorer la
+ * disponibilité… », #6 « Prendre en charge les cas sociaux… »). #7 à #14 de SP-414 y sont aussi
+ * devenues des activités nommées : elles restent HORS périmètre (décision du 2026-12-01), ce sont
+ * des lignes de fonctionnement, pas des activités du rapport.
+ *
+ * Lancement (production) :
+ *   DB_DATABASE=kit_budget php artisan db:seed --class=PlanificationActivitesHgySeeder
  */
 class PlanificationActivitesHgySeeder extends Seeder
 {
@@ -69,11 +80,12 @@ class PlanificationActivitesHgySeeder extends Seeder
 
         $refus = [];
         $ecrit = ['objectif' => 0, 'zone' => 0, 'extrant' => 0, 'indicateur' => 0];
-        $saute = ['objectif' => 0, 'zone' => 0, 'extrant' => 0, 'indicateur' => 0];
+        $saute = ['objectif' => 0, 'zone' => 0];
+        $doublon = ['extrant' => [], 'indicateur' => []];
         $lignes = 0;
 
         try {
-            DB::transaction(function () use (&$refus, &$ecrit, &$saute, &$lignes) {
+            DB::transaction(function () use (&$refus, &$ecrit, &$saute, &$doublon, &$lignes) {
                 $suivant = $this->prochainCodeIndice();
 
                 foreach (self::LIGNES as $ligne) {
@@ -86,39 +98,43 @@ class PlanificationActivitesHgySeeder extends Seeder
                     $ecrit['objectif'] += $this->poserChamp($act, 'objectif', $ligne['obj'], $saute);
                     $ecrit['zone'] += $this->poserChamp($act, 'zone_execution', $ligne['zone'], $saute);
 
-                    foreach ($ligne['extr'] as $e) {
-                        if ($act->extrants()->where('libelle', $e[0])->exists()) {
-                            $saute['extrant']++;
-                            continue;
+                    // La garde est « l'activité porte déjà UNE ligne », non « déjà la MÊME » : la base
+                    // de production a sa propre formulation sur 12 extrants et 5 indicateurs, et poser
+                    // la nôtre à côté ferait deux lignes de même sens au rapport. `withTrashed()` : une
+                    // ligne jetée à l'écran est un choix, pas une place libre à reboucher.
+                    if ($act->extrants()->withTrashed()->exists()) {
+                        $doublon['extrant'][] = "#{$act->id} (".count($ligne['extr']).')';
+                    } else {
+                        foreach ($ligne['extr'] as $e) {
+                            $act->extrants()->create([
+                                'libelle' => $e[0],
+                                'quantite_prevue' => $e[1],
+                                'unite_mesure' => $e[2],
+                            ]);
+                            $ecrit['extrant']++;
                         }
-                        $act->extrants()->create([
-                            'libelle' => $e[0],
-                            'quantite_prevue' => $e[1],
-                            'unite_mesure' => $e[2],
-                        ]);
-                        $ecrit['extrant']++;
                     }
 
-                    foreach ($ligne['ind'] as $i) {
-                        if ($act->indicateurs()->where('libelle', $i['lib'])->exists()) {
-                            $saute['indicateur']++;
-                            continue;
+                    if ($act->indicateurs()->withTrashed()->exists()) {
+                        $doublon['indicateur'][] = "#{$act->id} (".count($ligne['ind']).')';
+                    } else {
+                        foreach ($ligne['ind'] as $i) {
+                            $act->indicateurs()->create([
+                                'code' => 'IND'.($suivant++),
+                                'libelle' => $i['lib'],
+                                'unite_mesure' => $i['u'],
+                                'sens' => $i['sens'],
+                                'periodicite_mesure' => $i['per'],
+                                'valeur_reference' => $i['base'] ?? null,
+                                'annee_reference' => self::ANNEE_BASE,
+                                'valeur_cible' => $i['cible'] ?? null,
+                                'annee_cible' => self::ANNEE_CIBLE,
+                                'source_verification' => $i['src'] ?? null,
+                                'mode_calcul' => $i['mode'] ?? null,
+                                'objectif_associe' => isset($i['roll']) ? 'Remonte vers '.$i['roll'].' du sous-programme' : null,
+                            ]);
+                            $ecrit['indicateur']++;
                         }
-                        $act->indicateurs()->create([
-                            'code' => 'IND'.($suivant++),
-                            'libelle' => $i['lib'],
-                            'unite_mesure' => $i['u'],
-                            'sens' => $i['sens'],
-                            'periodicite_mesure' => $i['per'],
-                            'valeur_reference' => $i['base'] ?? null,
-                            'annee_reference' => self::ANNEE_BASE,
-                            'valeur_cible' => $i['cible'] ?? null,
-                            'annee_cible' => self::ANNEE_CIBLE,
-                            'source_verification' => $i['src'] ?? null,
-                            'mode_calcul' => $i['mode'] ?? null,
-                            'objectif_associe' => isset($i['roll']) ? 'Remonte vers '.$i['roll'].' du sous-programme' : null,
-                        ]);
-                        $ecrit['indicateur']++;
                     }
                 }
 
@@ -140,8 +156,14 @@ class PlanificationActivitesHgySeeder extends Seeder
         $this->say('<info>Activités traitées : '.$lignes.'/'.count(self::LIGNES).'</info>');
         $this->say('écrits   : objectif '.$ecrit['objectif'].', zone '.$ecrit['zone'].
             ', extrants '.$ecrit['extrant'].', indicateurs '.$ecrit['indicateur']);
-        $this->say('déjà-là  : objectif '.$saute['objectif'].', zone '.$saute['zone'].
-            ', extrants '.$saute['extrant'].', indicateurs '.$saute['indicateur']);
+        $this->say('déjà-là  : objectif '.$saute['objectif'].', zone '.$saute['zone']);
+        $this->say('non posés, activité déjà pourvue d’un autre libellé : '.
+            count($doublon['extrant']).' ligne(s) d’extrant, '.count($doublon['indicateur']).' ligne(s) d’indicateur');
+        foreach (['extrant', 'indicateur'] as $c) {
+            foreach ($doublon[$c] as $d) {
+                $this->say('  · '.$c.' '.$d.' — à saisir à la main si la formulation de la base ne suffit pas');
+            }
+        }
         $this->say('Baseline laissées vides (à sourcer) : '.
             Indicateur::whereNull('valeur_reference')->where('indicateurable_type', 'activite')->count().' indicateurs');
         $this->say('Ne pas oublier : `php artisan cache:clear` si un panneau Filament tourne, et le `filter()` du blade');
@@ -584,7 +606,7 @@ class PlanificationActivitesHgySeeder extends Seeder
 
         /* ───────────────── SP-412 · Renforcement des capacités techniques et infrastructurelles ───── */
 
-        ['id' => 2, 'num' => null, 'lib' => 'Aménagement des constructions', 'sp' => 'SP-412',
+        ['id' => 2, 'num' => null, 'lib' => 'Réhabiliter et réaménager', 'sp' => 'SP-412',
             'obj' => 'Disposer des espaces de consultation et d’hospitalisation conformes aux normes de la carte sanitaire',
             'zone' => 'DAT, ENTRE, SCE, HJ',
             'extr' => [['Opération d’aménagement réceptionnée (PV de réception)', 2, 'opération']],
@@ -921,7 +943,7 @@ class PlanificationActivitesHgySeeder extends Seeder
             ],
         ],
 
-        ['id' => 6, 'num' => null, 'lib' => 'Prise en charge des cas sociaux', 'sp' => 'SP-413',
+        ['id' => 6, 'num' => null, 'lib' => 'Prendre en charge les cas sociaux', 'sp' => 'SP-413',
             'obj' => 'Ne refuser un soin à personne faute de moyens',
             'zone' => 'ACSO, SF, SAM, DG',
             'extr' => [
@@ -985,7 +1007,7 @@ class PlanificationActivitesHgySeeder extends Seeder
             ],
         ],
 
-        ['id' => 4, 'num' => null, 'lib' => 'Amélioration de', 'sp' => 'SP-413',
+        ['id' => 4, 'num' => null, 'lib' => 'Améliorer la disponibilité des médicaments', 'sp' => 'SP-413',
             'obj' => 'Rompre le moins possible en pharmacie centrale',
             'zone' => 'DEPHARM, SERVEC, SBUD, TLSM',
             'extr' => [

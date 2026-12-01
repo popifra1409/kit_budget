@@ -450,17 +450,27 @@ class ExerciceResource extends Resource
                                     Forms\Components\Select::make('exercice_cible_id')
                                         ->label('Exercice de destination')
                                         ->options(function ($record) {
+                                            // La cible déjà conduite reste PROPOSÉE : depuis ②.4c-1 une
+                                            // seconde passe est une relance incrémenteuse, pas une erreur.
+                                            // La masquer rendrait la relance inaccessible — l'écran ne doit
+                                            // jamais fermer une porte sur l'état qu'il existe pour vérifier.
                                             return \App\Models\Exercice::ciblesReconduction()
                                                 ->where('id', '!=', $record->id)
                                                 ->where('annee', '>', $record->annee)
                                                 ->orderBy('annee')
-                                                ->pluck('libelle', 'id');
+                                                ->get()
+                                                ->mapWithKeys(fn ($cible) => [
+                                                    $cible->id => "{$cible->libelle} — {$cible->motifReconduction($record)}",
+                                                ]);
                                         })
                                         // Les options d'un Select ne sont pas validées : un identifiant
                                         // hors liste partirait quand même en reconduction.
                                         ->in(fn(Forms\Components\Select $component) => array_keys($component->getOptions()))
                                         ->required()
                                         ->searchable()
+                                        // L'aperçu compte du côté de la cible : il doit donc être recalculé
+                                        // quand la destination change.
+                                        ->live()
                                         ->helperText('Uniquement un exercice en brouillon ou en préparation, '
                                             . "postérieur à l'exercice reconduit"),
                                 ]),
@@ -493,35 +503,27 @@ class ExerciceResource extends Resource
                                 ->columns(2),
 
                             Forms\Components\Section::make('Aperçu')
-                                ->description('Ce qui sera reconduit')
+                                ->description('Nombre de lignes dans la source · nombre déjà dans la cible')
                                 ->schema([
                                     Forms\Components\Placeholder::make('apercu_programmes')
                                         ->label('Programmes')
-                                        ->content(function ($record) {
-                                            $count = \App\Models\Programme::where('exercice_id', $record->id)->count();
-                                            return "{$count} programme(s) et sous-programmes";
-                                        }),
+                                        ->content(fn($record, callable $get) => static::apercuReconduction(
+                                            \App\Models\Programme::class, $record, $get)),
 
                                     Forms\Components\Placeholder::make('apercu_actions')
                                         ->label('Actions')
-                                        ->content(function ($record) {
-                                            $count = \App\Models\Action::where('exercice_id', $record->id)->count();
-                                            return "{$count} action(s)";
-                                        }),
+                                        ->content(fn($record, callable $get) => static::apercuReconduction(
+                                            \App\Models\Action::class, $record, $get)),
 
                                     Forms\Components\Placeholder::make('apercu_activites')
                                         ->label('Activités')
-                                        ->content(function ($record) {
-                                            $count = \App\Models\Activite::where('exercice_id', $record->id)->count();
-                                            return "{$count} activité(s)";
-                                        }),
+                                        ->content(fn($record, callable $get) => static::apercuReconduction(
+                                            \App\Models\Activite::class, $record, $get)),
 
                                     Forms\Components\Placeholder::make('apercu_taches')
                                         ->label('Tâches')
-                                        ->content(function ($record) {
-                                            $count = \App\Models\Tache::where('exercice_id', $record->id)->count();
-                                            return "{$count} tâche(s) et sous-tâches";
-                                        }),
+                                        ->content(fn($record, callable $get) => static::apercuReconduction(
+                                            \App\Models\Tache::class, $record, $get)),
                                 ])
                                 ->columns(2),
                         ])
@@ -536,6 +538,11 @@ class ExerciceResource extends Resource
                                     throw new \Exception('Exercice cible introuvable');
                                 }
 
+                                // Le marqueur est lu AVANT la passe : le service le repose sur cette même
+                                // instance, la notification ne pourrait plus distinguer les deux cas (A3).
+                                $dejaConduite = $exerciceCible->dejaConduit();
+                                $motif = $exerciceCible->motifReconduction($record);
+
                                 // Appeler le service de reconduction
                                 $service = app(\App\Services\ReconductionExerciceService::class);
 
@@ -548,25 +555,29 @@ class ExerciceResource extends Resource
 
                                 if ($resultat['success']) {
                                     $stats = $resultat['stats'];
+                                    $deja = array_sum($resultat['deja_recopies'] ?? []);
 
                                     Notification::make()
-                                        ->title('Reconduction réussie !')
+                                        ->title($dejaConduite ? 'Relance terminée' : 'Reconduction réussie !')
                                         ->success()
                                         ->body(sprintf(
-                                            "Exercice %s → %s\n\n" .
-                                                "📊 Éléments reconduits :\n" .
+                                            "Exercice %s → %s · %s\n\n" .
+                                                "📊 Éléments recopiés :\n" .
                                                 "• %d programme(s)\n" .
                                                 "• %d action(s)\n" .
                                                 "• %d activité(s)\n" .
                                                 "• %d tâche(s)\n" .
+                                                "%s" .
                                                 "%s",
                                             $record->annee,
                                             $exerciceCible->annee,
+                                            $motif,
                                             $stats['programmes'],
                                             $stats['actions'],
                                             $stats['activites'],
                                             $stats['taches'],
-                                            $stats['nomenclatures'] > 0 ? "• {$stats['nomenclatures']} nomenclature(s)\n" : ""
+                                            $stats['nomenclatures'] > 0 ? "• {$stats['nomenclatures']} nomenclature(s)\n" : "",
+                                            $deja > 0 ? "🔁 {$deja} ligne(s) étaient déjà en place, non recopiées.\n" : ""
                                         ))
                                         ->duration(10000)
                                         ->send();
@@ -650,6 +661,23 @@ class ExerciceResource extends Resource
             ->contentGrid(null) // Désactive la grille, pleine largeur
             ->striped()
             ->paginated([10, 25, 50, 100]);
+    }
+
+    /**
+     * Une ligne de la section « Aperçu » du modal de reconduction, des deux côtés du classeur.
+     *
+     * Quatre appels semblables : l'aperçu ne comptait que la source, donc une relance vidée de son
+     * travail se lisait comme un premier lancement (défaut E2c de ②.4).
+     */
+    private static function apercuReconduction(string $modele, Exercice $record, callable $get): string
+    {
+        $cibleId = $get('exercice_cible_id');
+
+        return \App\Services\ReconductionExerciceService::apercuLignes(
+            $modele,
+            $record,
+            $cibleId ? Exercice::find($cibleId) : null
+        );
     }
 
     public static function getPages(): array

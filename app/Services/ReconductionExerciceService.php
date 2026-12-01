@@ -76,6 +76,10 @@ class ReconductionExerciceService
             ];
         }
 
+        // Lu AVANT la passe : le marqueur est reposé sur cette même instance plus bas, et le message
+        // ne pourrait plus distinguer un premier lancement d'une relance (défaut A3 de ②.4).
+        $dejaConduite = $exerciceCible->dejaConduit();
+
         DB::beginTransaction();
 
         try {
@@ -104,7 +108,7 @@ class ReconductionExerciceService
                 'success' => true,
                 'stats' => $this->stats,
                 'deja_recopies' => $this->dejaRecopies,
-                'message' => $this->getMessageSucces(),
+                'message' => $this->getMessageSucces($dejaConduite),
             ];
         } catch (\Exception $e) {
             DB::rollBack();
@@ -443,9 +447,13 @@ class ReconductionExerciceService
     /**
      * Obtenir le message de succès
      */
-    protected function getMessageSucces(): string
+    protected function getMessageSucces(bool $dejaConduite = false): string
     {
-        $message = "Reconduction effectuée avec succès :\n";
+        // Le marqueur est LU ici : « effectuée avec succès » seul ne disait pas si la passe recopiait
+        // tout ou ne ramenait que des lignes déjà en place (défaut A3 de ②.4).
+        $message = $dejaConduite
+            ? "Relance incrémenteuse terminée :\n"
+            : "Reconduction effectuée avec succès :\n";
         $message .= "- {$this->stats['programmes']} programme(s)\n";
         $message .= "- {$this->stats['actions']} action(s)\n";
         $message .= "- {$this->stats['activites']} activité(s)\n";
@@ -477,6 +485,36 @@ class ReconductionExerciceService
     public function getDejaRecopies(): array
     {
         return $this->dejaRecopies;
+    }
+
+    /**
+     * La phrase d'aperçu d'un type de ligne, des DEUX côtés du classeur.
+     *
+     * Le modal et la commande ne comptaient que la source : une relance qui ne ramenait rien
+     * s'annonçait comme un premier lancement, et l'opérateur ne voyait pas ce que la cible tient déjà
+     * (défauts E2c / E4 de ②.4). La provenance rend le nombre lisible AVANT de lancer.
+     *
+     * Les lignes en corbeille ne comptent pas, des deux côtés : la recopie les ignore et en refabrique
+     * de neuves (série T de ②.4c-1).
+     */
+    public static function apercuLignes(string $modele, Exercice $source, ?Exercice $cible): string
+    {
+        $dunExercice = fn (?int $id) => $modele::sansExercice()->where('exercice_id', $id);
+
+        $nbSource = $dunExercice($source->id)->count();
+
+        if (! $cible) {
+            return "{$nbSource} dans {$source->annee} · cible non choisie";
+        }
+
+        $nbCible = $dunExercice($cible->id)->count();
+        $nbDeja = $modele::sansExercice()
+            ->where('exercice_id', $cible->id)
+            ->whereIn('reconduit_de_id', $dunExercice($source->id)->pluck('id'))
+            ->count();
+
+        return "{$nbSource} dans {$source->annee} · {$nbCible} dans {$cible->annee}"
+            . ", dont {$nbDeja} déjà recopiés de {$source->annee}";
     }
 
     /**

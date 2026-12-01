@@ -396,6 +396,47 @@ class Exercice extends Model
         return in_array($this->statut, self::CIBLES_RECONDUCTION, true) && ! $this->actif;
     }
 
+    /**
+     * La recopie a-t-elle déjà été lancée vers cet exercice ?
+     *
+     * Le marqueur ne FERMERAIT pas la porte : depuis ②.4c-1 une seconde passe est une relance
+     * incrémenteuse, pas une erreur. Il doit au moins être LU — c'est A3, mesuré en ②.4 : écrit par le
+     * service, jamais relu par une seule ligne de code, l'opérateur ne pouvait donc distinguer une
+     * première recopie d'une relance ni à l'écran ni en console.
+     */
+    public function dejaConduit(): bool
+    {
+        return (bool) $this->reconduction_effectuee;
+    }
+
+    /**
+     * Comment nommer la passe qui s'annonce sur cette cible.
+     *
+     * La source est nommée en dur : `exercice_source_id` est une colonne unique alors qu'un même
+     * exercice cible peut avoir été alimenté par plusieurs classeurs (défaut M3 de ②.4c-1). Quand une
+     * seconde source est choisie, le modal doit le dire plutôt que laisser croire que la relance porte
+     * sur la même.
+     */
+    public function motifReconduction(?self $source = null): string
+    {
+        if (! $this->dejaConduit()) {
+            return 'première recopie';
+        }
+
+        $alimentePar = $this->exerciceSource?->annee;
+
+        if (! $alimentePar) {
+            return 'relance (déjà alimenté, source non nommée)';
+        }
+
+        if ($source && (int) $source->id !== (int) $this->exercice_source_id) {
+            return "relance (déjà alimenté par {$alimentePar}, pas par {$source->annee} : "
+                . 'un seul lien de source est porté)';
+        }
+
+        return "relance (déjà alimenté par {$alimentePar})";
+    }
+
     // ========================================
     // MÉTHODES D'ACTION
     // ========================================
