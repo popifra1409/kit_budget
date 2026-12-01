@@ -452,7 +452,7 @@ class ExerciceResource extends Resource
                                         ->options(function ($record) {
                                             return \App\Models\Exercice::ciblesReconduction()
                                                 ->where('id', '!=', $record->id)
-                                                ->where('annee', '<', $record->annee)
+                                                ->where('annee', '>', $record->annee)
                                                 ->orderBy('annee')
                                                 ->pluck('libelle', 'id');
                                         })
