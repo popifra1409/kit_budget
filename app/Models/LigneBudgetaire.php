@@ -76,6 +76,13 @@ class LigneBudgetaire extends Model
      * La clé métier est le code : deux enregistrements de nomenclature créés pour
      * un même code (cas des mouvements « créer une nouvelle nomenclature ») donnent
      * deux lignes identiques à l'écran, que l'index unique par id ne voit pas.
+     *
+     * `sansExercice()` dans le sous-requête : `NomenclatureBudgetaire` porte le trait
+     * `HasExercice`, dont la portée globale s'applique AUSSI ici. Sans elle, une ligne
+     * raccrochée à la nomenclature d'un autre exercice (cas du classeur reconduit, lu
+     * depuis un écran resté sur l'exercice actif) devenait invisible : la règle cessait
+     * de tenir juste là où deux exercices coexistent. En console la portée se désactive
+     * seule — d'où un test vert sans rien prouver.
      */
     public static function doublonDeCode(
         ?int $budgetId,
@@ -85,7 +92,7 @@ class LigneBudgetaire extends Model
         if (!$budgetId || !$code) return null;
 
         return static::where('budget_id', $budgetId)
-            ->whereHas('nomenclature', fn($q) => $q->where('code', $code))
+            ->whereHas('nomenclature', fn($q) => $q->sansExercice()->where('code', $code))
             ->when($excepteurId, fn($q) => $q->where('id', '!=', $excepteurId))
             ->first();
     }
@@ -94,7 +101,9 @@ class LigneBudgetaire extends Model
     {
         if (!$ligne->nomenclature_id) return;
 
-        $code = NomenclatureBudgetaire::whereKey($ligne->nomenclature_id)->value('code');
+        // Même portée à lever sur la LECTURE du code : sinon `$code` reste null,
+        // `doublonDeCode()` rend la garde vide, et le doublon s'écrit sans être discuté.
+        $code = NomenclatureBudgetaire::sansExercice()->whereKey($ligne->nomenclature_id)->value('code');
 
         $doublon = self::doublonDeCode(
             $ligne->budget_id ? (int) $ligne->budget_id : null,

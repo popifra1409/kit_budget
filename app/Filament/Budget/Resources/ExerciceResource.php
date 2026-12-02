@@ -477,11 +477,32 @@ class ExerciceResource extends Resource
 
                             Forms\Components\Section::make('Options de reconduction')
                                 ->schema([
+                                    Forms\Components\Toggle::make('reconduire_budget')
+                                        ->label('Reconduire le budget')
+                                        ->default(true)
+                                        ->inline(false)
+                                        ->live()
+                                        // Cocher le budget coche la nomenclature : les lignes du classeur
+                                        // s'accrochent à celles de l'année cible, sans elles rien ne se pose.
+                                        ->afterStateUpdated(fn ($state, callable $set) => $state
+                                            ? $set('reconduire_nomenclature', true)
+                                            : null)
+                                        ->helperText("Le classeur de l'exercice cible reçoit la DOTATION FINALE de "
+                                            . "l'exercice qui clôture (initial + virements exécutés + collectifs "
+                                            . "adoptés), pas le budget initial voté. Le nouveau classeur naît en "
+                                            . 'élaboration et NON ACTIF : les écrans de saisie listent tous le budget '
+                                            . 'actif sans distinction d\'exercice.'),
+
                                     Forms\Components\Toggle::make('reconduire_nomenclature')
                                         ->label('Reconduire la nomenclature budgétaire')
-                                        ->default(false)
+                                        ->default(true)
                                         ->inline(false)
-                                        ->helperText('Dupliquer également la nomenclature vers le nouvel exercice'),
+                                        // La recopie du budget impose celle de la nomenclature : la case reste
+                                        // affichée, verrouillée sur « oui », au lieu de annoncer un refus que
+                                        // le service applique quand même.
+                                        ->disabled(fn(callable $get) => (bool) $get('reconduire_budget'))
+                                        ->helperText('Dupliquer également la nomenclature vers le nouvel exercice'
+                                            . ' — obligatoire avec le budget, verrouillée sur « oui » dans ce cas'),
 
                                     Forms\Components\Toggle::make('ajuster_montants')
                                         ->label('Ajuster les montants budgétaires')
@@ -524,6 +545,10 @@ class ExerciceResource extends Resource
                                         ->label('Tâches')
                                         ->content(fn($record, callable $get) => static::apercuReconduction(
                                             \App\Models\Tache::class, $record, $get)),
+
+                                    Forms\Components\Placeholder::make('apercu_budget')
+                                        ->label('Budget')
+                                        ->content(fn($record, callable $get) => static::apercuBudget($record, $get)),
                                 ])
                                 ->columns(2),
                         ])
@@ -548,7 +573,8 @@ class ExerciceResource extends Resource
 
                                 $resultat = $service->reconduire($record, $exerciceCible, [
                                     'reconduire_programmes' => true,
-                                    'reconduire_nomenclature' => $data['reconduire_nomenclature'] ?? false,
+                                    'reconduire_nomenclature' => $data['reconduire_nomenclature'] ?? true,
+                                    'reconduire_budget' => $data['reconduire_budget'] ?? true,
                                     'ajuster_montants' => $data['ajuster_montants'] ?? false,
                                     'pourcentage_ajustement' => $data['pourcentage_ajustement'] ?? 0,
                                 ]);
@@ -556,6 +582,7 @@ class ExerciceResource extends Resource
                                 if ($resultat['success']) {
                                     $stats = $resultat['stats'];
                                     $deja = array_sum($resultat['deja_recopies'] ?? []);
+                                    $sansCible = $resultat['lignes_budget_sans_cible'] ?? [];
 
                                     Notification::make()
                                         ->title($dejaConduite ? 'Relance terminée' : 'Reconduction réussie !')
@@ -568,6 +595,8 @@ class ExerciceResource extends Resource
                                                 "• %d activité(s)\n" .
                                                 "• %d tâche(s)\n" .
                                                 "%s" .
+                                                "%s" .
+                                                "%s" .
                                                 "%s",
                                             $record->annee,
                                             $exerciceCible->annee,
@@ -577,9 +606,17 @@ class ExerciceResource extends Resource
                                             $stats['activites'],
                                             $stats['taches'],
                                             $stats['nomenclatures'] > 0 ? "• {$stats['nomenclatures']} nomenclature(s)\n" : "",
-                                            $deja > 0 ? "🔁 {$deja} ligne(s) étaient déjà en place, non recopiées.\n" : ""
+                                            ($stats['budgets'] > 0 || $stats['lignes_budgetaires'] > 0)
+                                                ? "• {$stats['budgets']} classeur(s) et {$stats['lignes_budgetaires']} ligne(s) de crédits\n"
+                                                : '',
+                                            $deja > 0 ? "🔁 {$deja} ligne(s) étaient déjà en place, non recopiées.\n" : "",
+                                            $sansCible !== []
+                                                ? '⚠️ ' . count($sansCible) . ' ligne(s) source sans écriture dans la cible : '
+                                                    . implode(', ', array_slice($sansCible, 0, 12))
+                                                    . (count($sansCible) > 12 ? ' …' : '') . "\n"
+                                                : ''
                                         ))
-                                        ->duration(10000)
+                                        ->duration(15000)
                                         ->send();
                                 } else {
                                     throw new \Exception($resultat['error']);
@@ -675,6 +712,19 @@ class ExerciceResource extends Resource
 
         return \App\Services\ReconductionExerciceService::apercuLignes(
             $modele,
+            $record,
+            $cibleId ? Exercice::find($cibleId) : null
+        );
+    }
+
+    /**
+     * La ligne « Budget » de l'aperçu : le classeur des deux côtés, pas une provenance.
+     */
+    private static function apercuBudget(Exercice $record, callable $get): string
+    {
+        $cibleId = $get('exercice_cible_id');
+
+        return \App\Services\ReconductionExerciceService::apercuBudget(
             $record,
             $cibleId ? Exercice::find($cibleId) : null
         );

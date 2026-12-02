@@ -12,6 +12,7 @@ class ReconduireExerciceCommand extends Command
                             {annee-source? : Année de l\'exercice source}
                             {annee-cible? : Année de l\'exercice cible}
                             {--nomenclature : Reconduire aussi la nomenclature}
+                            {--sans-budget : Ne pas reconduire le budget (le classeur et ses lignes)}
                             {--ajuster= : Pourcentage d\'ajustement des montants (ex: 5 pour +5%)}
                             {--auto : Mode automatique (source=actif/clôturé, cible=brouillon suivant)}';
 
@@ -190,6 +191,9 @@ class ReconduireExerciceCommand extends Command
         $options = [
             'reconduire_programmes' => true,
             'reconduire_nomenclature' => $this->option('nomenclature'),
+            // Le budget est reconduit PAR DÉFAUT : la recopie sans classeur laissait 2027 ouvert sans
+            // un franc de crédit, donc la saisie repartait de zéro — le contraire du but.
+            'reconduire_budget' => ! $this->option('sans-budget'),
             'ajuster_montants' => false,
             'pourcentage_ajustement' => 0,
         ];
@@ -199,7 +203,9 @@ class ReconduireExerciceCommand extends Command
             $options['pourcentage_ajustement'] = (float) $this->option('ajuster');
         }
 
-        return $options;
+        // Les options EFFECTIVES, implication comprise : l'aperçu doit dire ce que la passe applique,
+        // pas ce que la ligne de commande a tapé.
+        return ReconductionExerciceService::optionsEffectives($options);
     }
 
     /**
@@ -242,11 +248,18 @@ class ReconduireExerciceCommand extends Command
             $this->line("  • {$type} : " . ReconductionExerciceService::apercuLignes($modele, $source, $cible));
         }
 
+        if ($options['reconduire_budget']) {
+            $this->line('  • Budget : ' . ReconductionExerciceService::apercuBudget($source, $cible));
+        }
+
         $this->newLine();
 
         // Options
         $this->info('⚙️  OPTIONS :');
         $this->line('  • Reconduire nomenclature : ' . ($options['reconduire_nomenclature'] ? '✓ Oui' : '✗ Non'));
+        $this->line('  • Reconduire le budget : ' . ($options['reconduire_budget']
+            ? '✓ Oui (dotation finale de la source)'
+            : '✗ Non (--sans-budget)'));
         $this->line('  • Ajuster montants : ' . ($options['ajuster_montants'] ? "✓ Oui ({$options['pourcentage_ajustement']}%)" : '✗ Non'));
         $this->newLine();
     }
@@ -280,6 +293,25 @@ class ReconduireExerciceCommand extends Command
 
         if ($stats['nomenclatures'] > 0) {
             $this->line("  • Nomenclatures : {$stats['nomenclatures']}");
+        }
+
+        if ($stats['budgets'] > 0 || $stats['lignes_budgetaires'] > 0) {
+            $this->line("  • Classeurs budgétaires : {$stats['budgets']}");
+            $this->line("  • Lignes de crédits : {$stats['lignes_budgetaires']}");
+        }
+
+        // Le saut doit être nommé à l'écran, pas seulement dans le tableau retourné : ce sont les
+        // crédits qui manqueraient au budget reconduit.
+        $sansCible = $resultat['lignes_budget_sans_cible'] ?? [];
+        if ($sansCible !== []) {
+            $this->newLine();
+            $this->warn('⚠️  ' . count($sansCible) . ' LIGNE(S) SOURCE SANS ÉCRITURE DANS LA CIBLE :');
+            foreach (array_slice($sansCible, 0, 20) as $detail) {
+                $this->line("  • {$detail}");
+            }
+            if (count($sansCible) > 20) {
+                $this->line('  • … et ' . (count($sansCible) - 20) . ' autre(s)');
+            }
         }
 
         if ($dejaTotal > 0) {

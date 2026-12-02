@@ -7,6 +7,8 @@ use App\Models\Programme;
 use App\Models\Action;
 use App\Models\Activite;
 use App\Models\Tache;
+use App\Models\Budget;
+use App\Models\LigneBudgetaire;
 use App\Models\NomenclatureBudgetaire;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +23,8 @@ class ReconductionExerciceService
         'activites' => 0,
         'taches' => 0,
         'nomenclatures' => 0,
+        'budgets' => 0,
+        'lignes_budgetaires' => 0,
     ];
 
     /**
@@ -34,7 +38,16 @@ class ReconductionExerciceService
         'activites' => 0,
         'taches' => 0,
         'nomenclatures' => 0,
+        'budgets' => 0,
+        'lignes_budgetaires' => 0,
     ];
+
+    /**
+     * Les lignes du budget source restées sans écriture, chacune NOMMÉE : « ligne 163 641903 : son
+     * imputation … en corbeille ». Un saut silencieux est la masse qui disparaît du budget reconduit —
+     * c'est un choix à dire à l'opérateur, pas un détail du journal.
+     */
+    protected array $lignesBudgetSansCible = [];
 
     /**
      * Reconduire un exercice vers un nouvel exercice
@@ -48,20 +61,21 @@ class ReconductionExerciceService
         $options = array_merge([
             'reconduire_programmes' => true,
             'reconduire_nomenclature' => false,
+            'reconduire_budget' => true,
             'ajuster_montants' => false,
             'pourcentage_ajustement' => 0,
         ], $options);
 
+        // Le budget se raccroche à une ligne de nomenclature de la CIBLE, par son code : sans
+        // nomenclature reconduite, aucune de ses lignes ne pourrait être posée. L'option demande donc
+        // l'autre au lieu de produire un budget vide.
+        $options = static::optionsEffectives($options);
+
         // Réinitialiser le mapping et stats
         $this->mapping = [];
-        $this->stats = [
-            'programmes' => 0,
-            'actions' => 0,
-            'activites' => 0,
-            'taches' => 0,
-            'nomenclatures' => 0,
-        ];
+        $this->stats = array_fill_keys(array_keys($this->stats), 0);
         $this->dejaRecopies = array_fill_keys(array_keys($this->dejaRecopies), 0);
+        $this->lignesBudgetSansCible = [];
 
         // Garde du cycle de vie : la recopie ne peut atterrir que dans un exercice non lancé,
         // ni verrouillé par l'arbitrage ou l'adoption. Le modal de l'écran et la commande console
@@ -97,7 +111,14 @@ class ReconductionExerciceService
                 );
             }
 
-            // 3. Marquer la reconduction comme effectuée
+            // 3. Reconduire le budget — APRÈS la nomenclature (ses lignes s'y accrochent par le code)
+            //    et après les tâches (la concordance AE/CP d'une ligne se résout par les tâches
+            //    porteuses du même code, dans l'exercice du budget).
+            if ($options['reconduire_budget']) {
+                $this->reconduireBudget($exerciceSource, $exerciceCible);
+            }
+
+            // 4. Marquer la reconduction comme effectuée
             $exerciceCible->reconduction_effectuee = true;
             $exerciceCible->exercice_source_id = $exerciceSource->id;
             $exerciceCible->save();
@@ -108,6 +129,7 @@ class ReconductionExerciceService
                 'success' => true,
                 'stats' => $this->stats,
                 'deja_recopies' => $this->dejaRecopies,
+                'lignes_budget_sans_cible' => $this->lignesBudgetSansCible,
                 'message' => $this->getMessageSucces($dejaConduite),
             ];
         } catch (\Exception $e) {
@@ -155,6 +177,11 @@ class ReconductionExerciceService
         $candidats = $modele::sansExercice()
             ->where('exercice_id', $exerciceCible)
             ->where($cle)
+            // Un clone qui porte déjà sa provenance recopie une AUTRE ligne source : ce n'est pas un
+            // candidat. Sans ce filtre, deux tâches homonymes du même parent (mesuré : « T1 » sous
+            // l'activité ACT2, ids 35 et 144) fusionnaient silencieusement — la seconde perdait son
+            // clone, donc son AE (1 320 028 243 F).
+            ->whereNull('reconduit_de_id')
             ->orderBy('id')
             ->get();
 
@@ -438,10 +465,232 @@ class ReconductionExerciceService
             $clone = $nouvelle;
         }
 
-        // Reconduire les sous-tâches
-        foreach ($tache->sousTaches()->sansExercice()->get() as $sousTache) {
-            $this->reconduireTache($sousTache, $exerciceCible, $activiteId, $options, $clone->id);
+        // Les enfants se reconnaissent au parent, jamais au `niveau` : mesuré sur kit_budget, 75 lignes
+        // portent `parent_id` avec `niveau = 'tache'` (séquelle de la dé-ramification #77). `sousTaches()`
+        // les filtre, et la boucle d'activité ne prend que les `parent_id IS NULL` : ces lignes
+        // n'étaient visibles d'aucune des deux, donc jamais recopiées (10 327 054 097 F d'AE).
+        foreach (Tache::sansExercice()->where('parent_id', $tache->id)->orderBy('id')->get() as $enfant) {
+            $this->reconduireTache($enfant, $exerciceCible, $activiteId, $options, $clone->id);
         }
+    }
+
+    /**
+     * Reconduire le budget : un classeur dans l'exercice cible, une ligne par ligne du budget source.
+     *
+     * Ce qui voyage est `getBudgetRectifieReel()` — initial + virements exécutés + mouvements de
+     * collectifs ADOPTÉS — et non `budget_initial`. Le budget reconduit d'un exercice clos est son
+     * collectif voté : mesuré sur kit_budget, les deux diffèrent de 2 241 134 964 F
+     * (13 282 948 811 → 15 524 083 775) pour 157 lignes. Reprendre l'initial rouvrirait 2027 en
+     * dessous des crédits réellement votés — c'est déjà le défaut que le repli du rapport budget
+     * programme produit à l'affichage (`BudgetProgrammeService.php:170`).
+     *
+     * Les flux d'exécution (engage/ordonne/liquide/paye) ne passent pas : ils statuent sur la source.
+     * Une ligne neuve voit `calculerMontants()` (crochet `saving` du modèle) poser
+     * `budget_rectifie = budget_initial` et les deux disponibles avec — la formule vient du modèle,
+     * aucune valeur n'est inventée ici.
+     *
+     * La reconnaissance se fait au CODE de nomenclature, pas à une colonne de provenance :
+     * `lignes_budgetaires` n'en porte pas, et ici le code EST une clé sûre — l'index
+     * `nomenclature_exercice_code_type_active` est UNIQUE `(exercice_id, code, type) WHERE deleted_at
+     * IS NULL`, donc un code désigne une seule ligne de la nomenclature cible. Le code est aussi la
+     * règle métier du modèle : `interdireDoublonDeCode()` refuse deux lignes du même code dans un même
+     * budget, donc indexer la recopie sur autre chose (l'id de nomenclature, que la unique
+     * `lignes_budgetaires_budget_nomenclature_active` autorise pourtant) laisserait deux lignes
+     * identiques à l'écran.
+     *
+     * Le stock de codes déjà posés se lit sur les TABLES, pas via `LigneBudgetaire::doublonDeCode()` :
+     * cet helper passe par `whereHas('nomenclature')`, et la portée globale `HasExercice` s'applique à
+     * ce sous-requête. En CLI la portée se désactive elle-même, mais dans le modal de l'écran elle
+     * borne à l'exercice de session : une ligne du classeur cible, raccrochée à la nomenclature de
+     * l'année cible, y devient invisible. Le test ne correspondrait alors plus jamais → la relance
+     * recréerait 157 lignes au lieu d'en reconnaître aucune. (Mesuré sur kit_budget : la cible a 122
+     * pour exercice de session 1.)
+     */
+    protected function reconduireBudget(Exercice $exerciceSource, Exercice $exerciceCible): void
+    {
+        $budgetSource = $this->budgetDeReference($exerciceSource);
+
+        if (! $budgetSource) {
+            return;
+        }
+
+        $dejaUnClasseur = Budget::sansExercice()
+            ->where('exercice_id', $exerciceCible->id)
+            ->exists();
+
+        $budgetCible = $this->budgetCible($exerciceSource, $exerciceCible, $budgetSource);
+
+        if ($dejaUnClasseur) {
+            $this->dejaRecopies['budgets']++;
+        } else {
+            $this->stats['budgets']++;
+        }
+
+        $codesDejaPoses = DB::table('lignes_budgetaires as lb')
+            ->join('nomenclature_budgetaire as n', 'n.id', '=', 'lb.nomenclature_id')
+            ->whereNull('lb.deleted_at')
+            ->whereNull('n.deleted_at')
+            ->where('lb.budget_id', $budgetCible->id)
+            ->pluck('n.code')
+            ->all();
+
+        // `sansExercice()` sur la nomenclature : la portée de session rendrait sourd à la source dès
+        // qu'on recopie un autre exercice que celui affiché (2025 → 2026 depuis un écran en 2026).
+        // `withTrashed()` : une ligne source pendue à une imputation jetée en corbeille doit être Nommée
+        // avec son code, pas seulement « nomenclature absente » (mesuré : ligne 163 → 641903, id 296
+        // corbeillé le 11/10/2026, pendant que 641903 vit sous les ids 304 et 750).
+        foreach ($budgetSource->lignesBudgetaires()
+            ->with(['nomenclature' => fn ($q) => $q->sansExercice()->withTrashed()])
+            ->orderBy('id')->get() as $ligne) {
+            $nomenclature = $ligne->nomenclature;
+
+            if (! $nomenclature) {
+                $this->lignesBudgetSansCible[] = "ligne {$ligne->id} : aucune imputation au bout";
+                continue;
+            }
+
+            if (! $nomenclature->code) {
+                $this->lignesBudgetSansCible[] = "ligne {$ligne->id} : imputation sans code";
+                continue;
+            }
+
+            if ($nomenclature->trashed()) {
+                $this->lignesBudgetSansCible[] = "ligne {$ligne->id} {$nomenclature->code} : son imputation (n°"
+                    . $nomenclature->id . ') est en corbeille le '
+                    . date('d/m/Y', strtotime((string) $nomenclature->deleted_at))
+                    . ' — la recopie ne réactive pas une imputation morte';
+                continue;
+            }
+
+            $imputation = NomenclatureBudgetaire::sansExercice()
+                ->where('exercice_id', $exerciceCible->id)
+                ->where('code', $nomenclature->code)
+                ->where('type', $nomenclature->type)
+                ->first();
+
+            if (! $imputation) {
+                $this->lignesBudgetSansCible[] = "ligne {$ligne->id} {$nomenclature->code}";
+                continue;
+            }
+
+            if (in_array($nomenclature->code, $codesDejaPoses, true)) {
+                $this->dejaRecopies['lignes_budgetaires']++;
+                continue;
+            }
+
+            (new LigneBudgetaire([
+                'budget_id'           => $budgetCible->id,
+                'nomenclature_id'     => $imputation->id,
+                'budget_initial'      => round((float) $ligne->getBudgetRectifieReel(), 2),
+                'virements_entrants'  => 0,
+                'virements_sortants'  => 0,
+                'engage'              => 0,
+                'ordonne'             => 0,
+                'liquide'             => 0,
+                'paye'                => 0,
+                'montant_initial'     => 0,
+                'est_issue_collectif' => false,
+                'observations'        => 'Reconduit du budget ' . $budgetSource->code . ' : dotation finale '
+                    . $exerciceSource->annee . '.',
+            ]))->save();
+
+            $this->stats['lignes_budgetaires']++;
+        }
+
+        // L'arithmetic du classeur se relit sur ses lignes : c'est `recalculerTotaux()` qui le dit.
+        $budgetCible->recalculerTotaux();
+    }
+
+    /**
+     * Le classeur dont on recopie les crédits : le budget courant de l'exercice.
+     *
+     * Plusieurs budgets vivants ne se départagent pas ici — lequel porte les crédits votés est une
+     * décision, pas un tri. `first()` recopierait un classeur au hasard et le rollBack du service
+     * emporterait la recopie des tâches déjà posées, donc on refuse en les nommant.
+     */
+    protected function budgetDeReference(Exercice $exercice): ?Budget
+    {
+        $vivants = Budget::sansExercice()
+            ->where('exercice_id', $exercice->id)
+            ->orderBy('id')
+            ->get();
+
+        if ($vivants->isEmpty()) {
+            return null;
+        }
+
+        $actifs = $vivants->where('actif', true);
+
+        if ($actifs->count() > 1 || ($actifs->isEmpty() && $vivants->count() > 1)) {
+            throw new \RuntimeException(
+                'Reconduction du budget refusée : ' . $vivants->count() . ' budgets vivants pour l\'exercice '
+                . $exercice->annee . ' (' . $vivants->map(
+                    fn ($b) => "n°{$b->id} {$b->code}" . ($b->actif ? ', actif' : '')
+                )->implode(', ') . '). Lequel porte la dotation à reconduire ? Laissez-en un seul actif.'
+            );
+        }
+
+        return $actifs->first() ?? $vivants->first();
+    }
+
+    /**
+     * Le classeur qui reçoit la recopie — celui de l'exercice cible s'il existe, sinon créé ici.
+     *
+     * Un budget par exercice : `budgets.code` est UNIQUE sans exclure la corbeille, et l'écran
+     * `BudgetResource` n'offre que quatre statuts, `elaboration` par défaut. Le nouveau classeur naît
+     * NON ACTIF, volontairement : une bonne dizaine d'écrans listent `Budget::where('actif', true)`
+     * SANS portée d'exercice (engagements, BC, DA, ordonnances, virements…), donc un 2027 actif
+     * ajouterait un choix à trancher au milieu de la saisie de 2026.
+     */
+    protected function budgetCible(Exercice $exerciceSource, Exercice $exerciceCible, Budget $budgetSource): Budget
+    {
+        $existants = Budget::sansExercice()
+            ->where('exercice_id', $exerciceCible->id)
+            ->orderBy('id')
+            ->get();
+
+        if ($existants->count() > 1) {
+            throw new \RuntimeException(
+                'Reconduction du budget refusée : ' . $existants->count() . ' budgets vivants dans l\'exercice '
+                . $exerciceCible->annee . ' (' . $existants->map(fn ($b) => "n°{$b->id} {$b->code}")->implode(', ')
+                . '). Dans lequel recopier la dotation ? Laissez-en un seul.'
+            );
+        }
+
+        if ($existants->isNotEmpty()) {
+            return $existants->first();
+        }
+
+        // Le nomme du source, année remplacée : un parc qui écrit « BP 2026 » obtient « BP 2027 ».
+        $code = str_replace((string) $budgetSource->exercice, (string) $exerciceCible->annee, (string) $budgetSource->code);
+
+        if ($code === $budgetSource->code) {
+            $code = 'BUD-' . $exerciceCible->annee;
+        }
+
+        $prenu = Budget::withTrashed()->where('code', $code)->first();
+
+        if ($prenu) {
+            throw new \RuntimeException(
+                "Reconduction du budget refusée : le code {$code} est déjà porté par le budget n°{$prenu->id}"
+                . ($prenu->deleted_at ? ", jeté en corbeille le {$prenu->deleted_at}" : '') . '.'
+                . ' La clef `budgets.code` n\'exclut pas la corbeille : restaure-le (page Corbeille) ou'
+                . ' renomme-le, puis relance.'
+            );
+        }
+
+        $nouveau = new Budget([
+            'exercice_id' => $exerciceCible->id,
+            'exercice'    => $exerciceCible->annee,
+            'code'        => $code,
+            'libelle'     => str_replace((string) $budgetSource->exercice, (string) $exerciceCible->annee,
+                (string) $budgetSource->libelle),
+            'statut'      => 'elaboration',
+            'actif'       => false,
+        ]);
+        $nouveau->save();
+
+        return $nouveau;
     }
 
     /**
@@ -461,6 +710,21 @@ class ReconductionExerciceService
 
         if ($this->stats['nomenclatures'] > 0) {
             $message .= "- {$this->stats['nomenclatures']} nomenclature(s)\n";
+        }
+
+        if ($this->stats['budgets'] > 0 || $this->stats['lignes_budgetaires'] > 0) {
+            $message .= "- {$this->stats['budgets']} classeur(s) budgétaire(s) et "
+                . "{$this->stats['lignes_budgetaires']} ligne(s) de crédits\n";
+        }
+
+        // Des lignes source restées sans écriture ne sont pas un succès muet : c'est la masse qui
+        // manquerait au budget 2027. Autant de noms que possible, mais la notification Filament n'est
+        // pas une console — au-delà, le compte et le détail sont dans le rapport retourné.
+        if ($this->lignesBudgetSansCible !== []) {
+            $montres = array_slice($this->lignesBudgetSansCible, 0, 12);
+            $message .= '- ' . count($this->lignesBudgetSansCible)
+                . ' ligne(s) source sans écriture dans la cible : ' . implode(', ', $montres)
+                . (count($this->lignesBudgetSansCible) > 12 ? ' …' : '') . "\n";
         }
 
         // Une relance qui ne RAMÈNE rien doit se lire comme telle : « succès » seul ne distinguait
@@ -485,6 +749,85 @@ class ReconductionExerciceService
     public function getDejaRecopies(): array
     {
         return $this->dejaRecopies;
+    }
+
+    /**
+     * Les options telles que la passe les applique.
+     *
+     * Une seule définition pour le service et pour les deux surfaces qui préviennent (commande, modal) :
+     * afficher « nomenclature : non » alors que la recopie du budget vient de l'imposer ferait annoncer
+     * un aperçu différent de ce qui est écrit.
+     */
+    public static function optionsEffectives(array $options): array
+    {
+        if ($options['reconduire_budget'] ?? true) {
+            $options['reconduire_nomenclature'] = true;
+        }
+
+        return $options;
+    }
+
+    /**
+     * La phrase d'aperçu du budget, des deux côtés du classeur.
+     *
+     * `apercuLignes()` ne convient pas ici : il indexe sur `reconduit_de_id`, colonne que
+     * `budgets` et `lignes_budgetaires` ne portent pas. La reconnaissance de ces lignes se fait au code
+     * de nomenclature, donc l'aperçu doit dire le classeur, pas une provenance.
+     *
+     * Requêtes sur les TABLES : dans le modal, la portée `HasExercice` borne la nomenclature à
+     * l'exercice de session et masquerait les lignes du classeur cible.
+     */
+    public static function apercuBudget(Exercice $source, ?Exercice $cible): string
+    {
+        $vivants = fn (int $exerciceId) => DB::table('budgets')
+            ->whereNull('deleted_at')
+            ->where('exercice_id', $exerciceId)
+            ->orderBy('id')
+            ->get();
+
+        $source_vivants = $vivants($source->id);
+
+        if ($source_vivants->isEmpty()) {
+            return "aucun budget vivant dans {$source->annee} — rien à reconduire";
+        }
+
+        if ($source_vivants->count() > 1) {
+            return $source_vivants->count() . " budgets vivants dans {$source->annee} ("
+                . $source_vivants->pluck('code')->implode(', ') . ') : la passe refuse, laissez-en un seul';
+        }
+
+        $budgetSource = $source_vivants->first();
+        $nbSource = DB::table('lignes_budgetaires')
+            ->whereNull('deleted_at')
+            ->where('budget_id', $budgetSource->id)
+            ->count();
+
+        $entete = "{$budgetSource->code} ({$nbSource} lignes) dans {$source->annee}";
+
+        if (! $cible) {
+            return "$entete · cible non choisie";
+        }
+
+        $cible_vivants = $vivants($cible->id);
+
+        if ($cible_vivants->isEmpty()) {
+            return "$entete · {$cible->annee} sans classeur : la passe en crée un (non actif, en élaboration)";
+        }
+
+        if ($cible_vivants->count() > 1) {
+            return $entete . ' · ' . $cible_vivants->count() . " classeurs dans {$cible->annee} ("
+                . $cible_vivants->pluck('code')->implode(', ') . ') : la passe refuse, laissez-en un seul';
+        }
+
+        $classeur = $cible_vivants->first();
+        $dejaPosees = DB::table('lignes_budgetaires as lb')
+            ->join('nomenclature_budgetaire as n', 'n.id', '=', 'lb.nomenclature_id')
+            ->whereNull('lb.deleted_at')
+            ->whereNull('n.deleted_at')
+            ->where('lb.budget_id', $classeur->id)
+            ->count();
+
+        return "$entete · {$classeur->code} dans {$cible->annee} ({$dejaPosees} ligne(s) déjà posée(s))";
     }
 
     /**
