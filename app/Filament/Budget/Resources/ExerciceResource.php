@@ -493,16 +493,34 @@ class ExerciceResource extends Resource
                                             . 'élaboration et NON ACTIF : les écrans de saisie listent tous le budget '
                                             . 'actif sans distinction d\'exercice.'),
 
+                                    Forms\Components\Toggle::make('reconduire_recettes')
+                                        ->label('Reconduire les recettes')
+                                        ->default(true)
+                                        ->inline(false)
+                                        ->live()
+                                        // Comme le budget : les lignes de prévision s'accrochent à
+                                        // l'imputation de l'année cible, par son code.
+                                        ->afterStateUpdated(fn ($state, callable $set) => $state
+                                            ? $set('reconduire_nomenclature', true)
+                                            : null)
+                                        ->helperText("La prévision de l'exercice cible reçoit la DOTATION FINALE "
+                                            . "de l'exercice qui clôture (prévision initiale + mouvements des "
+                                            . 'collectifs adoptés), et chaque ligne neuve est répartie sur ses '
+                                            . 'douze mois. Le nouveau document naît en élaboration et NON ACTIF, '
+                                            . 'comme le classeur de dépenses.'),
+
                                     Forms\Components\Toggle::make('reconduire_nomenclature')
                                         ->label('Reconduire la nomenclature budgétaire')
                                         ->default(true)
                                         ->inline(false)
-                                        // La recopie du budget impose celle de la nomenclature : la case reste
-                                        // affichée, verrouillée sur « oui », au lieu de annoncer un refus que
-                                        // le service applique quand même.
-                                        ->disabled(fn(callable $get) => (bool) $get('reconduire_budget'))
+                                        // La recopie du budget comme celle des recettes imposent celle de la
+                                        // nomenclature : la case reste affichée, verrouillée sur « oui », au
+                                        // lieu de annoncer un refus que le service applique quand même.
+                                        ->disabled(fn (callable $get) => (bool) $get('reconduire_budget')
+                                            || (bool) $get('reconduire_recettes'))
                                         ->helperText('Dupliquer également la nomenclature vers le nouvel exercice'
-                                            . ' — obligatoire avec le budget, verrouillée sur « oui » dans ce cas'),
+                                            . ' — obligatoire avec le budget ou les recettes, verrouillée sur'
+                                            . ' « oui » dans ce cas'),
 
                                     Forms\Components\Toggle::make('ajuster_montants')
                                         ->label('Ajuster les montants budgétaires')
@@ -549,6 +567,10 @@ class ExerciceResource extends Resource
                                     Forms\Components\Placeholder::make('apercu_budget')
                                         ->label('Budget')
                                         ->content(fn($record, callable $get) => static::apercuBudget($record, $get)),
+
+                                    Forms\Components\Placeholder::make('apercu_recettes')
+                                        ->label('Recettes')
+                                        ->content(fn($record, callable $get) => static::apercuRecettes($record, $get)),
                                 ])
                                 ->columns(2),
                         ])
@@ -575,6 +597,7 @@ class ExerciceResource extends Resource
                                     'reconduire_programmes' => true,
                                     'reconduire_nomenclature' => $data['reconduire_nomenclature'] ?? true,
                                     'reconduire_budget' => $data['reconduire_budget'] ?? true,
+                                    'reconduire_recettes' => $data['reconduire_recettes'] ?? true,
                                     'ajuster_montants' => $data['ajuster_montants'] ?? false,
                                     'pourcentage_ajustement' => $data['pourcentage_ajustement'] ?? 0,
                                 ]);
@@ -583,6 +606,7 @@ class ExerciceResource extends Resource
                                     $stats = $resultat['stats'];
                                     $deja = array_sum($resultat['deja_recopies'] ?? []);
                                     $sansCible = $resultat['lignes_budget_sans_cible'] ?? [];
+                                    $sansCibleRecettes = $resultat['lignes_recette_sans_cible'] ?? [];
 
                                     Notification::make()
                                         ->title($dejaConduite ? 'Relance terminée' : 'Reconduction réussie !')
@@ -594,6 +618,8 @@ class ExerciceResource extends Resource
                                                 "• %d action(s)\n" .
                                                 "• %d activité(s)\n" .
                                                 "• %d tâche(s)\n" .
+                                                "%s" .
+                                                "%s" .
                                                 "%s" .
                                                 "%s" .
                                                 "%s" .
@@ -609,11 +635,20 @@ class ExerciceResource extends Resource
                                             ($stats['budgets'] > 0 || $stats['lignes_budgetaires'] > 0)
                                                 ? "• {$stats['budgets']} classeur(s) et {$stats['lignes_budgetaires']} ligne(s) de crédits\n"
                                                 : '',
+                                            ($stats['previsions_recettes'] > 0 || $stats['lignes_recettes'] > 0)
+                                                ? "• {$stats['previsions_recettes']} prévision(s) de recettes,"
+                                                    . " {$stats['lignes_recettes']} ligne(s), {$stats['mensuelles_recettes']} mois\n"
+                                                : '',
                                             $deja > 0 ? "🔁 {$deja} ligne(s) étaient déjà en place, non recopiées.\n" : "",
                                             $sansCible !== []
                                                 ? '⚠️ ' . count($sansCible) . ' ligne(s) source sans écriture dans la cible : '
                                                     . implode(', ', array_slice($sansCible, 0, 12))
                                                     . (count($sansCible) > 12 ? ' …' : '') . "\n"
+                                                : '',
+                                            $sansCibleRecettes !== []
+                                                ? '⚠️ ' . count($sansCibleRecettes) . ' ligne(s) de recette sans écriture complète : '
+                                                    . implode(', ', array_slice($sansCibleRecettes, 0, 12))
+                                                    . (count($sansCibleRecettes) > 12 ? ' …' : '') . "\n"
                                                 : ''
                                         ))
                                         ->duration(15000)
@@ -725,6 +760,19 @@ class ExerciceResource extends Resource
         $cibleId = $get('exercice_cible_id');
 
         return \App\Services\ReconductionExerciceService::apercuBudget(
+            $record,
+            $cibleId ? Exercice::find($cibleId) : null
+        );
+    }
+
+    /**
+     * La ligne « Recettes » de l'aperçu : le document des deux côtés, pas une provenance.
+     */
+    private static function apercuRecettes(Exercice $record, callable $get): string
+    {
+        $cibleId = $get('exercice_cible_id');
+
+        return \App\Services\ReconductionExerciceService::apercuRecettes(
             $record,
             $cibleId ? Exercice::find($cibleId) : null
         );

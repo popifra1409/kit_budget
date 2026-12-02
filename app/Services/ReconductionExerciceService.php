@@ -10,6 +10,9 @@ use App\Models\Tache;
 use App\Models\Budget;
 use App\Models\LigneBudgetaire;
 use App\Models\NomenclatureBudgetaire;
+use App\Models\PrevisionRecette;
+use App\Models\LignePrevisionRecette;
+use App\Models\PrevisionRecetteMensuelle;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Model;
@@ -25,6 +28,9 @@ class ReconductionExerciceService
         'nomenclatures' => 0,
         'budgets' => 0,
         'lignes_budgetaires' => 0,
+        'previsions_recettes' => 0,
+        'lignes_recettes' => 0,
+        'mensuelles_recettes' => 0,
     ];
 
     /**
@@ -40,6 +46,8 @@ class ReconductionExerciceService
         'nomenclatures' => 0,
         'budgets' => 0,
         'lignes_budgetaires' => 0,
+        'previsions_recettes' => 0,
+        'lignes_recettes' => 0,
     ];
 
     /**
@@ -48,6 +56,14 @@ class ReconductionExerciceService
      * c'est un choix à dire à l'opérateur, pas un détail du journal.
      */
     protected array $lignesBudgetSansCible = [];
+
+    /**
+     * Même chose côté recettes : ligne source non posée dans la prévision cible, ou posée sans ses
+     * douze mois. Le second cas vient de l'observateur du modèle, qui capture l'exception de
+     * répartition mensuelle et se contente d'un `\Log::warning` : sans ce relevé, la passe annoncerait
+     * une prévision reconduite alors que le tableau de suivi des recettes 2027 serait vide.
+     */
+    protected array $lignesRecetteSansCible = [];
 
     /**
      * Reconduire un exercice vers un nouvel exercice
@@ -62,6 +78,7 @@ class ReconductionExerciceService
             'reconduire_programmes' => true,
             'reconduire_nomenclature' => false,
             'reconduire_budget' => true,
+            'reconduire_recettes' => true,
             'ajuster_montants' => false,
             'pourcentage_ajustement' => 0,
         ], $options);
@@ -76,6 +93,7 @@ class ReconductionExerciceService
         $this->stats = array_fill_keys(array_keys($this->stats), 0);
         $this->dejaRecopies = array_fill_keys(array_keys($this->dejaRecopies), 0);
         $this->lignesBudgetSansCible = [];
+        $this->lignesRecetteSansCible = [];
 
         // Garde du cycle de vie : la recopie ne peut atterrir que dans un exercice non lancé,
         // ni verrouillé par l'arbitrage ou l'adoption. Le modal de l'écran et la commande console
@@ -118,7 +136,13 @@ class ReconductionExerciceService
                 $this->reconduireBudget($exerciceSource, $exerciceCible);
             }
 
-            // 4. Marquer la reconduction comme effectuée
+            // 4. Reconduire les recettes — même dépendance que le budget : une ligne de prévision
+            //    s'accroche à l'imputation de l'année cible, par son code.
+            if ($options['reconduire_recettes']) {
+                $this->reconduireRecettes($exerciceSource, $exerciceCible);
+            }
+
+            // 5. Marquer la reconduction comme effectuée
             $exerciceCible->reconduction_effectuee = true;
             $exerciceCible->exercice_source_id = $exerciceSource->id;
             $exerciceCible->save();
@@ -130,6 +154,7 @@ class ReconductionExerciceService
                 'stats' => $this->stats,
                 'deja_recopies' => $this->dejaRecopies,
                 'lignes_budget_sans_cible' => $this->lignesBudgetSansCible,
+                'lignes_recette_sans_cible' => $this->lignesRecetteSansCible,
                 'message' => $this->getMessageSucces($dejaConduite),
             ];
         } catch (\Exception $e) {
@@ -498,13 +523,11 @@ class ReconductionExerciceService
      * `lignes_budgetaires_budget_nomenclature_active` autorise pourtant) laisserait deux lignes
      * identiques à l'écran.
      *
-     * Le stock de codes déjà posés se lit sur les TABLES, pas via `LigneBudgetaire::doublonDeCode()` :
-     * cet helper passe par `whereHas('nomenclature')`, et la portée globale `HasExercice` s'applique à
-     * ce sous-requête. En CLI la portée se désactive elle-même, mais dans le modal de l'écran elle
-     * borne à l'exercice de session : une ligne du classeur cible, raccrochée à la nomenclature de
-     * l'année cible, y devient invisible. Le test ne correspondrait alors plus jamais → la relance
-     * recréerait 157 lignes au lieu d'en reconnaître aucune. (Mesuré sur kit_budget : la cible a 122
-     * pour exercice de session 1.)
+     * Le stock de codes déjà posés se lit sur les TABLES, en une requête : `LigneBudgetaire::doublonDeCode()`
+     * est pourtant devenu sourd à la portée de session (son `whereHas('nomenclature')` passe par
+     * `sansExercice()` — corrigé sous ②.5, témoin `harnais/doublon_portee_exercice.php`), mais il répond
+     * ligne par ligne. Appeler l'helper 157 fois au lieu de charger une fois la liste ferait dépendre la
+     * relance du nombre de requêtes, alors que c'est le même ensemble de codes qu'il faut connaître.
      */
     protected function reconduireBudget(Exercice $exerciceSource, Exercice $exerciceCible): void
     {
@@ -694,6 +717,246 @@ class ReconductionExerciceService
     }
 
     /**
+     * Reconduire la prévision de recettes : un document dans l'exercice cible, une ligne par ligne
+     * vivante de la prévision source, et les douze mois de chaque ligne neuve.
+     *
+     * Ce qui voyage est `getMontantRectifieReel()` — prévision initiale + mouvements de recettes des
+     * collectifs ADOPTÉS — la dotation FINALE 2026, symétrique de `getBudgetRectifieReel()` côté
+     * dépense. Mesuré sur kit_budget : 15 524 083 775 F de rectifié contre 16 182 948 811 F d'initial
+     * (658 865 036 F de retraits en cours d'année). Reprendre l'initial ouvrirait 2027 avec des recettes
+     * que le collectif 2026 a pourtant supprimées, et déséquilibrerait un budget qui, lui, passe à
+     * l'identique. `montant_recouvre` (13 040 315 055 F) ne voyage pas : la ligne neuve n'a rien
+     * encaissé, et le recouvrement se constate dans l'année cible.
+     *
+     * La clé de reconnaissance est le CODE (`code_nomenclature`, dénormalisé sur la ligne) : l'index
+     * `lignes_prev_recettes_prevision_code_active` est UNIQUE `(prevision_recette_id, code_nomenclature)
+     * WHERE deleted_at IS NULL`, donc un code ne désigne qu'une ligne de la prévision cible — et c'est
+     * déjà la règle métier du modèle, `interdireDoublonDeCode()` refusant deux lignes du même code dans
+     * la même prévision. `lignes_previsions_recettes` ne porte pas de colonne de provenance.
+     *
+     * Les douze mois ne sont pas écrits ici : `LignePrevisionRecetteObserver::created()` appelle
+     * `alignerMensuelles()`, qui pose la répartition au douzième et recalcule écart / taux / cumulés.
+     * Le service ne fait que CONTRÔLER le résultat sur la table et nommer la ligne qui n'aurait pas ses
+     * douze mois — l'observateur capture son exception dans un `\Log::warning`, donc « ligne créée » ne
+     * veut pas dire « saisie mensuelle ouverte ».
+     *
+     * `sansExercice()` partout où la portée de session parlerait : `PrevisionRecette` utilise le trait,
+     * et la nomenclature aussi. Le modèle de ligne, lui, ne porte pas la portée.
+     */
+    protected function reconduireRecettes(Exercice $exerciceSource, Exercice $exerciceCible): void
+    {
+        $previsionSource = $this->previsionDeReference($exerciceSource);
+
+        if (! $previsionSource) {
+            return;
+        }
+
+        $dejaUnDocument = PrevisionRecette::sansExercice()
+            ->where('exercice_id', $exerciceCible->id)
+            ->exists();
+
+        $previsionCible = $this->previsionCible($exerciceSource, $exerciceCible, $previsionSource);
+
+        if ($dejaUnDocument) {
+            $this->dejaRecopies['previsions_recettes']++;
+        } else {
+            $this->stats['previsions_recettes']++;
+        }
+
+        $codesDejaPoses = DB::table('lignes_previsions_recettes')
+            ->whereNull('deleted_at')
+            ->where('prevision_recette_id', $previsionCible->id)
+            ->pluck('code_nomenclature')
+            ->all();
+
+        // `withTrashed()` sur l'imputation : une ligne source pendue à une nomenclature jetée en corbeille
+        // doit être Nommée avec son code, pas comptée comme une recette reconduite de plus.
+        foreach ($previsionSource->lignesPrevisions()
+            ->with(['nomenclature' => fn ($q) => $q->sansExercice()->withTrashed()])
+            ->orderBy('id')->get() as $ligne) {
+            $nomenclature = $ligne->nomenclature;
+
+            if (! $nomenclature) {
+                $this->lignesRecetteSansCible[] = "ligne {$ligne->id} : aucune imputation au bout";
+                continue;
+            }
+
+            $code = $ligne->code_nomenclature ?: $nomenclature->code;
+
+            if (! $code) {
+                $this->lignesRecetteSansCible[] = "ligne {$ligne->id} : imputation sans code";
+                continue;
+            }
+
+            if ($nomenclature->trashed()) {
+                $this->lignesRecetteSansCible[] = "ligne {$ligne->id} $code : son imputation (n°"
+                    . $nomenclature->id . ') est en corbeille le '
+                    . date('d/m/Y', strtotime((string) $nomenclature->deleted_at))
+                    . ' — la recopie ne réactive pas une imputation morte';
+                continue;
+            }
+
+            $imputation = NomenclatureBudgetaire::sansExercice()
+                ->where('exercice_id', $exerciceCible->id)
+                ->where('code', $code)
+                ->where('type', $nomenclature->type)
+                ->first();
+
+            if (! $imputation) {
+                $this->lignesRecetteSansCible[] = "ligne {$ligne->id} $code";
+                continue;
+            }
+
+            if (in_array($code, $codesDejaPoses, true)) {
+                $this->dejaRecopies['lignes_recettes']++;
+                continue;
+            }
+
+            // Le `creating` du modèle remplit `montant_rectifie` depuis l'initial quand il est vide, et
+            // le `saving` en déduit écart et taux : aucune de ces colonnes n'est calculée ici.
+            // `code_nomenclature` et `libelle_nomenclature` sont passés EN DUR parce que le même hook
+            // relit la nomenclature par `find()` — sous la portée de session, l'imputation de l'année
+            // cible y devient invisible et le hook répond « Nomenclature budgétaire introuvable ».
+            $nouvelle = new LignePrevisionRecette([
+                'prevision_recette_id'  => $previsionCible->id,
+                'nomenclature_id'       => $imputation->id,
+                'code_nomenclature'     => $imputation->code,
+                'libelle_nomenclature'  => $imputation->libelle,
+                'montant_prevu_initial' => round((float) $ligne->getMontantRectifieReel(), 2),
+                'montant_recouvre'      => 0,
+                'ordre'                 => $ligne->ordre,
+                'actif'                 => true,
+                'est_issue_collectif'   => false,
+                'observations'          => 'Reconduit de la prévision ' . $previsionSource->code
+                    . ' : dotation finale ' . $exerciceSource->annee . '.',
+            ]);
+            $nouvelle->save();
+
+            $codesDejaPoses[] = $code;
+            $this->stats['lignes_recettes']++;
+
+            $mois = DB::table('previsions_recettes_mensuelles')
+                ->whereNull('deleted_at')
+                ->where('ligne_prevision_recette_id', $nouvelle->id)
+                ->count();
+
+            if ($mois !== 12) {
+                $this->lignesRecetteSansCible[] = "ligne {$nouvelle->id} $code : {$mois} prévision(s) mensuelle(s) au lieu de 12"
+                    . ' — la ligne est posée, sa répartition annuelle non';
+                continue;
+            }
+
+            $this->stats['mensuelles_recettes'] += $mois;
+        }
+    }
+
+    /**
+     * La prévision dont on recopie les recettes : le document courant de l'exercice.
+     *
+     * Comme pour le classeur, deux documents vivants ne se départagent pas ici — lequel porte les
+     * prévisions votées est une décision. `first()` recopierait un document au hasard et le rollBack du
+     * service emporterait la recopie du budget déjà posée : on refuse en les nommant.
+     */
+    protected function previsionDeReference(Exercice $exercice): ?PrevisionRecette
+    {
+        $vivantes = PrevisionRecette::sansExercice()
+            ->where('exercice_id', $exercice->id)
+            ->orderBy('id')
+            ->get();
+
+        if ($vivantes->isEmpty()) {
+            return null;
+        }
+
+        $actives = $vivantes->where('actif', true);
+
+        if ($actives->count() > 1 || ($actives->isEmpty() && $vivantes->count() > 1)) {
+            throw new \RuntimeException(
+                'Reconduction des recettes refusée : ' . $vivantes->count() . ' prévisions vivantes pour l\'exercice '
+                . $exercice->annee . ' (' . $vivantes->map(
+                    fn ($p) => "n°{$p->id} {$p->code}" . ($p->actif ? ', active' : '')
+                )->implode(', ') . '). Laquelle porte les prévisions à reconduire ? Laissez-en une seule active.'
+            );
+        }
+
+        return $actives->first() ?? $vivantes->first();
+    }
+
+    /**
+     * Le document qui reçoit la recopie — celui de l'exercice cible s'il existe, sinon créé ici.
+     *
+     * `previsions_recettes.code` est UNIQUE sans exclure la corbeille : le code hérité de la source,
+     * année remplacée, peut donc être retenu par un document jeté — il est nommé, pas écrasé.
+     *
+     * Le nouveau document naît EN ÉLABORATION et NON ACTIF, comme le classeur du budget :
+     * `PrevisionRecette::estModifiable()` n'accepte la saisie que sur `elaboration`, donc un document
+     * recopié « adopté » serait figé dès l'écriture ; et les écrans de collectif prennent
+     * `$exercice->previsionRecettes()->where('actif', true)`, donc l'activer serait le proposer aux
+     * mouvements d'un autre exercice avant que l'opérateur l'ait validé.
+     */
+    protected function previsionCible(
+        Exercice $exerciceSource,
+        Exercice $exerciceCible,
+        PrevisionRecette $previsionSource
+    ): PrevisionRecette {
+        $existants = PrevisionRecette::sansExercice()
+            ->where('exercice_id', $exerciceCible->id)
+            ->orderBy('id')
+            ->get();
+
+        if ($existants->count() > 1) {
+            throw new \RuntimeException(
+                'Reconduction des recettes refusée : ' . $existants->count() . ' prévisions vivantes dans l\'exercice '
+                . $exerciceCible->annee . ' (' . $existants->map(fn ($p) => "n°{$p->id} {$p->code}")->implode(', ')
+                . '). Dans laquelle recopier les prévisions ? Laissez-en une seule.'
+            );
+        }
+
+        if ($existants->isNotEmpty()) {
+            return $existants->first();
+        }
+
+        $code = str_replace(
+            (string) $previsionSource->exercice,
+            (string) $exerciceCible->annee,
+            (string) $previsionSource->code
+        );
+
+        if ($code === $previsionSource->code) {
+            $code = 'PREV-REC-' . $exerciceCible->annee;
+        }
+
+        // `sansExercice()` : la clef est globale, la portée de session rendrait sourd au document
+        // corbeillé de l'année cible et l'INSERT suivant casserait sur l'index unique.
+        $prenu = PrevisionRecette::sansExercice()->withTrashed()->where('code', $code)->first();
+
+        if ($prenu) {
+            throw new \RuntimeException(
+                "Reconduction des recettes refusée : le code {$code} est déjà porté par la prévision n°{$prenu->id}"
+                . ($prenu->deleted_at ? ", jetée en corbeille le {$prenu->deleted_at}" : '') . '.'
+                . ' La clef `previsions_recettes.code` n\'exclut pas la corbeille : restaure-la (page'
+                . ' Corbeille) ou renomme-la, puis relance.'
+            );
+        }
+
+        $nouvelle = new PrevisionRecette([
+            'exercice_id' => $exerciceCible->id,
+            'exercice'    => $exerciceCible->annee,
+            'code'        => $code,
+            'libelle'     => str_replace(
+                (string) $exerciceSource->annee,
+                (string) $exerciceCible->annee,
+                (string) $previsionSource->libelle
+            ),
+            'statut'      => 'elaboration',
+            'actif'       => false,
+        ]);
+        $nouvelle->save();
+
+        return $nouvelle;
+    }
+
+    /**
      * Obtenir le message de succès
      */
     protected function getMessageSucces(bool $dejaConduite = false): string
@@ -717,6 +980,11 @@ class ReconductionExerciceService
                 . "{$this->stats['lignes_budgetaires']} ligne(s) de crédits\n";
         }
 
+        if ($this->stats['previsions_recettes'] > 0 || $this->stats['lignes_recettes'] > 0) {
+            $message .= "- {$this->stats['previsions_recettes']} prévision(s) de recettes, "
+                . "{$this->stats['lignes_recettes']} ligne(s) et {$this->stats['mensuelles_recettes']} mois répartis\n";
+        }
+
         // Des lignes source restées sans écriture ne sont pas un succès muet : c'est la masse qui
         // manquerait au budget 2027. Autant de noms que possible, mais la notification Filament n'est
         // pas une console — au-delà, le compte et le détail sont dans le rapport retourné.
@@ -725,6 +993,15 @@ class ReconductionExerciceService
             $message .= '- ' . count($this->lignesBudgetSansCible)
                 . ' ligne(s) source sans écriture dans la cible : ' . implode(', ', $montres)
                 . (count($this->lignesBudgetSansCible) > 12 ? ' …' : '') . "\n";
+        }
+
+        // Côté recettes, la liste comprend aussi la ligne posée mais restée sans ses douze mois :
+        // incomplète, elle se dit de la même façon.
+        if ($this->lignesRecetteSansCible !== []) {
+            $montres = array_slice($this->lignesRecetteSansCible, 0, 12);
+            $message .= '- ' . count($this->lignesRecetteSansCible)
+                . ' ligne(s) de recette source sans écriture complète dans la cible : ' . implode(', ', $montres)
+                . (count($this->lignesRecetteSansCible) > 12 ? ' …' : '') . "\n";
         }
 
         // Une relance qui ne RAMÈNE rien doit se lire comme telle : « succès » seul ne distinguait
@@ -757,10 +1034,14 @@ class ReconductionExerciceService
      * Une seule définition pour le service et pour les deux surfaces qui préviennent (commande, modal) :
      * afficher « nomenclature : non » alors que la recopie du budget vient de l'imposer ferait annoncer
      * un aperçu différent de ce qui est écrit.
+     *
+     * Le budget et les recettes imposent la même chose : leurs lignes à tous deux s'accrochent à
+     * l'imputation de l'année cible, par son code. Sans nomenclature reconduite, la passe écrirait un
+     * classeur et une prévision vides, qu'elle annoncerait comme un succès.
      */
     public static function optionsEffectives(array $options): array
     {
-        if ($options['reconduire_budget'] ?? true) {
+        if (($options['reconduire_budget'] ?? true) || ($options['reconduire_recettes'] ?? true)) {
             $options['reconduire_nomenclature'] = true;
         }
 
@@ -828,6 +1109,65 @@ class ReconductionExerciceService
             ->count();
 
         return "$entete · {$classeur->code} dans {$cible->annee} ({$dejaPosees} ligne(s) déjà posée(s))";
+    }
+
+    /**
+     * La phrase d'aperçu de la prévision de recettes, des deux côtés du classeur.
+     *
+     * Même raison que `apercuBudget()` : `apercuLignes()` indexe sur `reconduit_de_id`, colonne que
+     * `previsions_recettes` et `lignes_previsions_recettes` ne portent pas — la reconnaissance se fait
+     * au document d'un côté, au code de nomenclature de l'autre.
+     */
+    public static function apercuRecettes(Exercice $source, ?Exercice $cible): string
+    {
+        $vivantes = fn (int $exerciceId) => DB::table('previsions_recettes')
+            ->whereNull('deleted_at')
+            ->where('exercice_id', $exerciceId)
+            ->orderBy('id')
+            ->get();
+
+        $source_vivantes = $vivantes($source->id);
+
+        if ($source_vivantes->isEmpty()) {
+            return "aucune prévision de recettes vivante dans {$source->annee} — rien à reconduire";
+        }
+
+        if ($source_vivantes->count() > 1) {
+            return $source_vivantes->count() . " prévisions vivantes dans {$source->annee} ("
+                . $source_vivantes->pluck('code')->implode(', ') . ') : la passe refuse, laissez-en une seule';
+        }
+
+        $previsionSource = $source_vivantes->first();
+        $nbSource = DB::table('lignes_previsions_recettes')
+            ->whereNull('deleted_at')
+            ->where('prevision_recette_id', $previsionSource->id)
+            ->count();
+
+        $entete = "{$previsionSource->code} ({$nbSource} lignes) dans {$source->annee}";
+
+        if (! $cible) {
+            return "$entete · cible non choisie";
+        }
+
+        $cible_vivantes = $vivantes($cible->id);
+
+        if ($cible_vivantes->isEmpty()) {
+            return "$entete · {$cible->annee} sans prévision de recettes : la passe en crée une"
+                . ' (non active, en élaboration)';
+        }
+
+        if ($cible_vivantes->count() > 1) {
+            return $entete . ' · ' . $cible_vivantes->count() . " prévisions dans {$cible->annee} ("
+                . $cible_vivantes->pluck('code')->implode(', ') . ') : la passe refuse, laissez-en une seule';
+        }
+
+        $document = $cible_vivantes->first();
+        $dejaPosees = DB::table('lignes_previsions_recettes')
+            ->whereNull('deleted_at')
+            ->where('prevision_recette_id', $document->id)
+            ->count();
+
+        return "$entete · {$document->code} dans {$cible->annee} ({$dejaPosees} ligne(s) déjà posée(s))";
     }
 
     /**

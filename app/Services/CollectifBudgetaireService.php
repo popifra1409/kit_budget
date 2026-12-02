@@ -76,8 +76,10 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
      *
      * Reproduit le classeur soumis, où les deux feuilles n'ont pas la même fenêtre :
      * 3 années passées pour les dépenses avec un seul taux (celui de la dernière),
-     * 2 années passées pour les recettes avec un taux par année. Une réalisation
-     * n'est jamais demandée pour l'année en cours ni pour les suivantes.
+     * 2 années passées pour les recettes avec un taux par année. L'année en cours porte
+     * le même couple que les années passées — prévision, réalisation à ce jour, taux —
+     * puisque c'est justement celle que le collectif vient rééquilibrer. Une réalisation
+     * n'est jamais demandée pour les années à venir.
      */
     protected function colonnes(string $type, array $annees): array
     {
@@ -99,6 +101,8 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
         }
 
         $colonnes[] = ['prev', [$annees['n']], 'Prévisions ' . $annees['n']];
+        $colonnes[] = ['real', [$annees['n']], 'Réalisations ' . $annees['n']];
+        $colonnes[] = ['taux', $annees['n'], '%'];
         $colonnes[] = ['prev', [$annees['n1']], 'Prévisions ' . $annees['n1']];
         $colonnes[] = ['total', [$annees['n'], $annees['n1']], 'TOTAL ' . $annees['n'] . '-' . $annees['n1']];
 

@@ -13,6 +13,7 @@ class ReconduireExerciceCommand extends Command
                             {annee-cible? : Année de l\'exercice cible}
                             {--nomenclature : Reconduire aussi la nomenclature}
                             {--sans-budget : Ne pas reconduire le budget (le classeur et ses lignes)}
+                            {--sans-recettes : Ne pas reconduire les recettes (la prévision, ses lignes et ses mois)}
                             {--ajuster= : Pourcentage d\'ajustement des montants (ex: 5 pour +5%)}
                             {--auto : Mode automatique (source=actif/clôturé, cible=brouillon suivant)}';
 
@@ -194,6 +195,9 @@ class ReconduireExerciceCommand extends Command
             // Le budget est reconduit PAR DÉFAUT : la recopie sans classeur laissait 2027 ouvert sans
             // un franc de crédit, donc la saisie repartait de zéro — le contraire du but.
             'reconduire_budget' => ! $this->option('sans-budget'),
+            // Les recettes aussi PAR DÉFAUT : sans elles, 2027 ouvre ses crédits sans un franc de
+            // recette attendue, et le tableau de suivi mensuel reste vide à saisir ligne à ligne.
+            'reconduire_recettes' => ! $this->option('sans-recettes'),
             'ajuster_montants' => false,
             'pourcentage_ajustement' => 0,
         ];
@@ -252,6 +256,10 @@ class ReconduireExerciceCommand extends Command
             $this->line('  • Budget : ' . ReconductionExerciceService::apercuBudget($source, $cible));
         }
 
+        if ($options['reconduire_recettes']) {
+            $this->line('  • Recettes : ' . ReconductionExerciceService::apercuRecettes($source, $cible));
+        }
+
         $this->newLine();
 
         // Options
@@ -260,6 +268,9 @@ class ReconduireExerciceCommand extends Command
         $this->line('  • Reconduire le budget : ' . ($options['reconduire_budget']
             ? '✓ Oui (dotation finale de la source)'
             : '✗ Non (--sans-budget)'));
+        $this->line('  • Reconduire les recettes : ' . ($options['reconduire_recettes']
+            ? '✓ Oui (dotation finale de la source, sur 12 mois)'
+            : '✗ Non (--sans-recettes)'));
         $this->line('  • Ajuster montants : ' . ($options['ajuster_montants'] ? "✓ Oui ({$options['pourcentage_ajustement']}%)" : '✗ Non'));
         $this->newLine();
     }
@@ -300,6 +311,12 @@ class ReconduireExerciceCommand extends Command
             $this->line("  • Lignes de crédits : {$stats['lignes_budgetaires']}");
         }
 
+        if ($stats['previsions_recettes'] > 0 || $stats['lignes_recettes'] > 0) {
+            $this->line("  • Prévisions de recettes : {$stats['previsions_recettes']} document(s),"
+                . " {$stats['lignes_recettes']} ligne(s)");
+            $this->line("  • Répartitions mensuelles : {$stats['mensuelles_recettes']} mois");
+        }
+
         // Le saut doit être nommé à l'écran, pas seulement dans le tableau retourné : ce sont les
         // crédits qui manqueraient au budget reconduit.
         $sansCible = $resultat['lignes_budget_sans_cible'] ?? [];
@@ -311,6 +328,18 @@ class ReconduireExerciceCommand extends Command
             }
             if (count($sansCible) > 20) {
                 $this->line('  • … et ' . (count($sansCible) - 20) . ' autre(s)');
+            }
+        }
+
+        $sansCibleRecettes = $resultat['lignes_recette_sans_cible'] ?? [];
+        if ($sansCibleRecettes !== []) {
+            $this->newLine();
+            $this->warn('⚠️  ' . count($sansCibleRecettes) . ' LIGNE(S) DE RECETTE SOURCE SANS ÉCRITURE COMPLÈTE :');
+            foreach (array_slice($sansCibleRecettes, 0, 20) as $detail) {
+                $this->line("  • {$detail}");
+            }
+            if (count($sansCibleRecettes) > 20) {
+                $this->line('  • … et ' . (count($sansCibleRecettes) - 20) . ' autre(s)');
             }
         }
 
