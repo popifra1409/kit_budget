@@ -252,23 +252,23 @@ class Previsions2027ClasseurSeeder extends Seeder
         '642102' => 2000000,  // Lutte contre la corruption
         '642103' => 600000000,  // Convention pour l'acquisition d'un angiographe
         '642500' => 60000000,  // Frais de gestion de la Commission de passation des Marchés
-        '661000' => null,  // Salaires de base
-        '662001' => null,  // Prime de prestations de soins
-        '662003' => null,  // Prime d'ancieneté
-        '662004' => null,  // Prime de garde
-        '662005' => null,  // Prime de non-logement
-        '662006' => null,  // Prime de Technicité
-        '662007' => null,  // Indemnité de Caisse
-        '662008' => null,  // Indemnité de Transport
-        '662009' => null,  // Indemnité entretien de véhicules
-        '662010' => null,  // Indemnité de représentation
-        '662011' => null,  // Indemnité de sujétion
-        '662012' => null,  // Autres Indemnités diverses
-        '662260' => null,  // Prime d'astreinte et Santé Publique
-        '664200' => null,  // Caisse Nationale de Prévoyance Sociale
+        '661000' => 1331000000,  // Salaires de base
+        '662001' => 66981704,  // Prime de prestations de soins
+        '662003' => 186639059,  // Prime d'ancieneté
+        '662004' => 223362714,  // Prime de garde
+        '662005' => 273345259,  // Prime de non-logement
+        '662006' => 36169609,  // Prime de Technicité
+        '662007' => 15369113,  // Indemnité de Caisse
+        '662008' => 244088449,  // Indemnité de Transport
+        '662009' => 35018339,  // Indemnité entretien de véhicules
+        '662010' => 7192604,  // Indemnité de représentation
+        '662011' => 35618128,  // Indemnité de sujétion
+        '662012' => 94733564,  // Autres Indemnités diverses
+        '662260' => 168571726,  // Prime d'astreinte et Santé Publique
+        '664200' => 370686159,  // Caisse Nationale de Prévoyance Sociale
         '666300' => 3000000,  // Frais funéraires
         '669100' => 10000000,  // Gratifications
-        '669600' => 286460000,  // Prime de rendement
+        '669600' => 369814025,  // Prime de rendement
         '669700' => 25000000,  // Indemnités pour travaux spéciaux
         '669701' => 30000000,  // Autres frais de personnel (bonne séparation)
         '669702' => 0,  // Prime de Panier
@@ -402,13 +402,13 @@ class Previsions2027ClasseurSeeder extends Seeder
         '731203' => 500000000,  // Subvention de Chimiothérapie (MINFI)
         '731204' => null,  // Subvention de Radiothérapie (MINSANTE)
         '731205' => null,  // Subvention spéciale MINSANTE pour la réparation et mise en
-        '731206' => 1100000000,  // Subvention de Dialyse
+        '731206' => 1300000000,  // Subvention de Dialyse
         '731207' => null,  // Subvention Spéciale de l'Etat
         '749001' => 50000000,  // Dons et legs reçus destinés au fonctionnement
         '749002' => 20000000,  // Dons et legs reçus de l'ONG MAX FUNDATION
         '749005' => 350000000,  // Créances à recouvrer (Tiers payant et autres)
         '749006' => null,  // Créances à recouvrer (Prise en charge médicale de M. Jean 
-        '779001' => null,  // Report Pharmacie
+        '779001' => 656989438,  // Report Pharmacie
         '779002' => null,  // Report bancaire (Trésor)
     ];
 
@@ -436,7 +436,7 @@ class Previsions2027ClasseurSeeder extends Seeder
             );
         }
 
-        $this->direBilan($exercice, $bilans, $ouvertes);
+        $this->direBilan($exercice, $bilans, ['ouvertes' => [], 'déjà' => [], 'montant' => 0.0]);
     }
 
     /**
@@ -687,7 +687,7 @@ class Previsions2027ClasseurSeeder extends Seeder
                 'hors_document' => "ligne(s) du classeur absente(s) du document — non touchée(s) :",
                 'ambigues' => 'imputation(s) portant plusieurs lignes — non écrite(s) :',
             ] as $cle => $titre) {
-                if (false) {
+                if ($b[$cle] === []) {
                     continue;
                 }
                 $this->say('  ⚠ ' . count($b[$cle]) . " $titre");
