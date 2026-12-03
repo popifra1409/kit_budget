@@ -766,7 +766,7 @@ class Previsions2027ClasseurSeeder extends Seeder
             ->whereNull('deleted_at')
             ->orderBy('id')
             ->get() as $ligne) {
-            $code = (string) ($ligne->nomenclature->code ?? $ligne->code_nomenclature ?? '');
+            $code = trim((string) ($ligne->nomenclature->code ?? $ligne->code_nomenclature ?? ''));
             if ($code === '') {
                 continue;
             }
