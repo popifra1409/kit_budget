@@ -139,7 +139,12 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             return [];
         }
 
+        // `sansExercice()` : en web, la portée globale `HasExercice` réduit cette requête à
+        // l'exercice de la session. Or l'état rend jusqu'à cinq années et résout les codes des
+        // lignes de 2023, 2024, 2025 et 2027 depuis un écran resté sur 2026 : sans elle, ces
+        // identifiants ne trouvent pas leur code et la colonne tombe vide silencieusement.
         $libelles = NomenclatureBudgetaire::query()
+            ->sansExercice()
             ->where('actif', true)
             ->where('type', $type)
             ->whereIn('id', array_keys($parId))
@@ -161,21 +166,46 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
         return $parCode;
     }
 
+    /**
+     * Dépenses d'un exercice : la prévision vient de la ligne budgétaire, la réalisation de la
+     * ligne AUSSI quand elle la porte (colonnes 2023-2025 transcrites du classeur, où le SIGB
+     * n'a jamais connu d'engagement), et des engagements définitifs sinon.
+     *
+     * Le secours est décidé PAR NOMENCLATURE et non par exercice : une ligne 2026 portant une
+     * réalisation saisie n'irait pas s'additionner à ses propres engagements, ce qui compterait
+     * deux fois la même exécution.
+     *
+     * @return array<int, array{prev: float, real: float}>
+     */
     private function montantsDepense(int $exerciceId): array
     {
+        // `sansExercice()` partout ci-dessous : l'état traverse jusqu'à cinq exercices et l'écran
+        // qui l'appelle est resté sur le sien. La portée globale `HasExercice` de `Budget`,
+        // `Engagement` et `NomenclatureBudgetaire` réduirait les années voisines à zéro, colonne
+        // vide à l'impression — sans jamais lever d'erreur.
         $lignes = LigneBudgetaire::query()
-            ->whereHas('budget', fn($q) => $q->where('exercice_id', $exerciceId))
+            ->whereHas('budget', fn($q) => $q->sansExercice()->where('exercice_id', $exerciceId))
             ->selectRaw('nomenclature_id, '
-                . 'coalesce(sum(coalesce(budget_rectifie, budget_initial, 0)), 0) as prev')
+                . 'coalesce(sum(coalesce(budget_rectifie, budget_initial, 0)), 0) as prev, '
+                . 'coalesce(sum(realisation), 0) as saisie, '
+                . 'count(realisation) as nb_saisies')
             ->groupBy('nomenclature_id')
             ->get();
 
         $parId = [];
+        $portees = [];
         foreach ($lignes as $ligne) {
-            $parId[(int) $ligne->nomenclature_id] = ['prev' => (float) $ligne->prev, 'real' => 0.0];
+            $id = (int) $ligne->nomenclature_id;
+            $parId[$id] = ['prev' => (float) $ligne->prev, 'real' => 0.0];
+
+            if ((int) $ligne->nb_saisies > 0) {
+                $parId[$id]['real'] = (float) $ligne->saisie;
+                $portees[$id] = true;
+            }
         }
 
         $engagements = Engagement::query()
+            ->sansExercice()
             ->where('exercice_id', $exerciceId)
             ->where('statut', 'definitif')
             ->selectRaw('nomenclature_principale_id as nid, coalesce(sum(montant_engage), 0) as s')
@@ -185,6 +215,9 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
 
         foreach ($engagements as $nid => $montant) {
             $id = (int) $nid;
+            if (isset($portees[$id])) {
+                continue;
+            }
             $parId[$id] ??= ['prev' => 0.0, 'real' => 0.0];
             $parId[$id]['real'] += (float) $montant;
         }
@@ -194,7 +227,7 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
 
     private function montantsRecette(int $exerciceId): array
     {
-        $previsions = PrevisionRecette::query()->where('exercice_id', $exerciceId)->pluck('id');
+        $previsions = PrevisionRecette::query()->sansExercice()->where('exercice_id', $exerciceId)->pluck('id');
         if ($previsions->isEmpty()) {
             return [];
         }
@@ -203,15 +236,20 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             ->whereIn('prevision_recette_id', $previsions)
             ->selectRaw('nomenclature_id, '
                 . 'coalesce(sum(coalesce(montant_rectifie, montant_prevu_initial, 0)), 0) as prev, '
-                . 'coalesce(sum(coalesce(montant_recouvre, 0)), 0) as recouvre')
+                . 'coalesce(sum(coalesce(montant_recouvre, 0)), 0) as recouvre, '
+                . 'coalesce(sum(realisation), 0) as saisie, '
+                . 'count(realisation) as nb_saisies')
             ->groupBy('nomenclature_id')
             ->get();
 
         $parId = [];
         foreach ($lignes as $ligne) {
+            // Comme côté dépense, la décision est prise PAR NOMENCLATURE : une ligne qui porte sa
+            // réalisation fixe celle de tout le code, les mois agrégés ne servent qu'en secours.
+            // `count(realisation)` et non `sum()` : une réalisation saisie à 0 est une saisie.
             $parId[(int) $ligne->nomenclature_id] = [
                 'prev' => (float) $ligne->prev,
-                'real' => (float) $ligne->recouvre,
+                'real' => (int) $ligne->nb_saisies > 0 ? (float) $ligne->saisie : (float) $ligne->recouvre,
             ];
         }
 
@@ -221,8 +259,10 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
     protected function note(string $type): string
     {
         return $type === 'depense'
-            ? 'Prévisions : budget rectifié à défaut de budget initial. Réalisations : engagements définitifs.'
-            : 'Prévisions : montant rectifié à défaut du montant prévu initialement. Réalisations : montants recouvrés.';
+            ? 'Prévisions : budget rectifié à défaut de budget initial. Réalisations : montant porté sur la ligne '
+              . 'budgétaire à défaut d\'engagements définitifs.'
+            : 'Prévisions : montant rectifié à défaut du montant prévu initialement. Réalisations : montant porté sur '
+              . 'la ligne de prévision à défaut des montants recouvrés.';
     }
 
     protected function noteAbsentesPour(array $absentes): string

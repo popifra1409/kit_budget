@@ -30,6 +30,9 @@ class LignePrevisionRecette extends Model
         'montant_prevu_initial',
         'montant_rectifie',
         'montant_recouvre',
+        // Réalisation portée sur la ligne elle-même (exercices clos 2023-2025) : contrairement à
+        // `montant_recouvre`, aucun recalcul ne la remet à la somme des mois.
+        'realisation',
         'ecart',
         'taux_recouvrement',
         'ordre',
@@ -46,6 +49,7 @@ class LignePrevisionRecette extends Model
         'montant_prevu_initial' => 'decimal:2',
         'montant_rectifie' => 'decimal:2',
         'montant_recouvre' => 'decimal:2',
+        'realisation' => 'decimal:2',
         'ecart' => 'decimal:2',
         'taux_recouvrement' => 'decimal:2',
         'ordre' => 'integer',

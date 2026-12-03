@@ -25,6 +25,7 @@ class LigneBudgetaire extends Model
         'ordonne',
         'liquide',
         'paye',
+        'realisation',
         'disponible_engagement',
         'disponible_ordonnancement',
         'observations',
@@ -42,6 +43,7 @@ class LigneBudgetaire extends Model
         'ordonne'                   => 'decimal:2',
         'liquide'                   => 'decimal:2',
         'paye'                      => 'decimal:2',
+        'realisation'               => 'decimal:2',
         'disponible_engagement'     => 'decimal:2',
         'disponible_ordonnancement' => 'decimal:2',
     ];
