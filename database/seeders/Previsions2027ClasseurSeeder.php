@@ -6,41 +6,68 @@ use App\Models\Budget;
 use App\Models\Exercice;
 use App\Models\LigneBudgetaire;
 use App\Models\LignePrevisionRecette;
+use App\Models\NomenclatureBudgetaire;
 use App\Models\PrevisionRecette;
 use Illuminate\Database\Seeder;
 use RuntimeException;
 
 /**
- * Porte dans le classeur 2027 les PRÉVISIONS telles qu'elles figurent au classeur
- * `Budget Programme 2025-2027 HGY.xlsx`, pour les DEUX volets : colonne « Prévisions 2027 » de la
- * feuille Dépenses (K), colonne « Prévisions 2027 » de la feuille Recettes (J). C'est l'arbitrage du
- * 03/12 — « appliquer le fichier » — qui ÉCRASE le portage du collectif CB-2026-004 posé le 02/12.
- * C'est #99 étape 3c : 2c portait le collectif, cette passe porte le fichier, sur les deux volets.
+ * Porte dans le classeur 2027 les PRÉVISIONS telles qu'elles figurent au fichier
+ * `COLLECTIF_2026_CB-2026-004_20261130_193200(1).xlsx` pour les DÉPENSES (feuille DEPENSES, colonne K
+ * « Prévisions 2027 » — 187 imputations dont 140 chiffrées), et au classeur
+ * `Budget Programme 2025-2027 HGY.xlsx` pour les RECETTES (feuille RECETTES, colonne J — 81 imputations).
+ * Arbitrage du 03/12 : « récupérer les montants à partir du fichier excel », la colonne K du collectif
+ * faisant foi côté dépenses ; le volet recettes n'a pas été redit, il garde sa source — les deux volets
+ * viennent donc de DEUX documents différents, ce que le nom de la constance ne dit plus tout seul.
  *
- * Trois règles commandent l'écriture :
+ * Le fichier prime aussi sur les annotations des cadres logiques SP-410 et SP-412 (« fichier fait foi ») :
+ * sur les 13 codes annotés, 5 étaient déjà absorbés par la colonne K (601701, 606040, 606100, 617315,
+ * 641408) ; les 8 autres voient leur montant PDF effacé ou ignoré — 617314, 618202, 633106, 638101 tenus
+ * à 0 F, 611101 et 641405 gardant leur case du fichier, 669707 à 32 900 000 F, et 638200 que ni le
+ * fichier, ni le classeur 2027, ni la dotation 2026 ne connaissent : le PDF demande une imputation que
+ * personne ne porte. Soit 20 200 000 F de PDF non portés. Les quatre zéros sont nommés au bilan ; les
+ * autres écarts n'y apparaissent pas — le fichier les a tranchés, pas le seeder.
+ *
+ * Quatre règles commandent l'écriture :
  *   1. LE DOCUMENT PARLE, 2026 RETOMBE, SINON RIEN. Une imputation du document reçoit sa valeur 2027
  *      quand la case est chiffrée — y compris chiffrée à 0 F, un zéro est un arbitrage. Case vide ⇒
  *      dotation finale 2026, c'est-à-dire ce que la recopie a posé (`getBudgetRectifieReel()` /
  *      `getMontantRectifieReel()`, jamais le montant initial de 2026). Ni case ni dotation ⇒ la ligne
  *      est nommée et laissée telle quelle. Un code que le document ne liste pas n'est pas touché.
+ *      Les 14 imputations du personnel portent au fichier une formule `=J×1,29098` que son
+ *      ré-enregistrement a effacée : la case est vide, elles retombent donc sur 2026 — arbitrage du
+ *      03/12, « retomber 2026 ». 669600 garde sa valeur retapée dans le fichier, 286 460 000 F, et non
+ *      les 369 814 025 F de l'export. 642103 est chiffrée à 600 000 000,02 F : arrondie au franc, règle
+ *      de #71.
  *   2. ON ÉCRIT LA COLONNE DE SAISIE, JAMAIS LE RECTIFIÉ. Dépenses : `budget_initial`, que le crochet
  *      `saving` du modèle aligne seul sur la dotation réelle. Recettes : `montant_prevu_initial` PUIS
  *      `recalculerRectifie()` — le crochet `saving` des recettes n'aligne pas le rectifié, il ne calcule
- *      qu'écart et taux ; sans cet appel l'état afficherait l'ancienne prévision. Dans les deux cas le
- *      modèle refait ses douze mois, aucune valeur n'est calculée ici.
- *   3. UNE IMPUTATION SANS LIGNE EST NOMMÉE, JAMAIS CRÉÉE. Ouvrir une imputation est une décision d'écran.
+ *      qu'écart et taux. Sans cet appel, `LignePrevisionRecetteObserver::updated()` redistribue les douze
+ *      mois de la ligne sur le VIEUX rectifié (il relit la colonne en SQL brut) : la prévision annuelle
+ *      serait neuve, son fractionnement mensuel pas. Aucune valeur n'est calculée ici.
+ *   3. UNE IMPUTATION SANS LIGNE EST NOMMÉE, JAMAIS CRÉÉE — SAUF CELLES QUE LE DOCUMENT OUVERTE.
+ *      `CREATIONS_DEPENSE` nomme les imputations chiffrées au fichier qui n'ont pas de ligne au classeur :
+ *      arbitrage du 03/12, « les lignes ajoutées, ces lignes aussi ». L'ouverture est passée AVANT le
+ *      portage, refusée en bloc si une seule des imputations n'est pas vivante et unique dans la
+ *      nomenclature de l'exercice — la garde de doublon de `LigneBudgetaire` ferait sinon voler la moitié
+ *      des écritures. Une imputation chiffrée hors cette liste reste nommée sans ligne : ouvrir est une
+ *      décision écrite dans le seeder, pas un effet de bord d'une colonne.
  *
- * Mesuré sur kit_budget le 2026-12-03 (sonde lecture seule /tmp/probe_27d.php) : 155 codes côté
- * dépenses dont 135 chiffrés → 55 lignes à réécrire, dont 231300 que le collectif avait montée à
- * 1 000 000 000 F alors que le document la laisse vide et que 2026 la donne à 0 F. 81 codes côté
- * recettes dont 56 chiffrés → 1 ligne à réécrire (151003, ramenée de 1 500 000 000 F à 0 F). Les totaux
- * tombent à 15 524 083 775 F de dépenses contre 14 024 083 775 F de recettes : l'écart de
- * 1 500 000 000 F est celui du document, il est imprimé et non corrigé — tenir l'équilibre est une
- * saisie de prévisions de recettes, pas un effet de bord d'un seed.
+ * Mesuré sur kit_budget le 2026-12-03 (sondes lecture seule /tmp/probe_k_vs_2026.php et
+ * /tmp/probe_nomen_manquants.php) : 156 lignes au classeur 2027, toutes listées par le fichier — 109
+ * reçoivent un chiffre (dont 30 en baisse, 26 en hausse, 6 remises à 0 F dont 244412 à
+ * 1 500 000 000 F), 47 gardent leur dotation 2026. Total porté 15 011 253 348 F, soit
+ * −512 830 427 F sur la recopie. S'y ajoutent 31 lignes ouvertes portant 32 050 000 F (28 à 0 F, plus
+ * 601701 10 100 000, 606100 3 700 000, 617315 18 250 000) : classeur projeté à 15 043 303 348 F de
+ * dépenses, soit 187 lignes. Le volet recettes, lui, retombe à 14 024 083 775 F (6 portées,
+ * 73 déjà conformes, 23 retombées sur 2026) : l'écart de 1 019 219 573 F en faveur des dépenses est
+ * celui des deux documents, il est imprimé et non corrigé — tenir l'équilibre est une saisie de
+ * prévisions de recettes à l'écran, pas un effet de bord d'un seed.
  *
- * Le document ne dit rien de 231304 (fusion du 03/12, portée à 0 F sur le classeur 2027) ni de 140003 :
- * ces deux lignes sont laissées telles quelles et nommées à l'impression. 140004 et 140007, vides au
- * document et sans ligne 2026, sont nommées sans être écrites.
+ * Côté dépenses, 231304 (fusion du 03/12) est vide au document et sa dotation 2026 est à 0 F : retombée,
+ * donc laissée à 0 F. Côté recettes, 140003 est la seule ligne du classeur que le document ne liste pas :
+ * laissée telle quelle, nommée à l'impression. 140004 et 140007, vides au document et sans ligne 2026,
+ * sont nommées sans être écrites.
  *
  * Lancement (production, APRÈS la recopie 2026 → 2027) :
  *   DB_DATABASE=kit_budget php artisan db:seed --class=ReconductionExercice2027Seeder
@@ -53,168 +80,245 @@ class Previsions2027ClasseurSeeder extends Seeder
     public int $anneeSource = 2026;
 
 /**
- * Feuille « Dépenses », colonne « Prévisions 2027 » (colonne K) de
- * `Budget Programme 2025-2027 HGY.xlsx` — 155 imputations, dont 0 arbitrées à 0 F,
- * total 15 524 083 775,00 F.
- * `null` = la case est vide AU DOCUMENT : ce n'est pas un zéro, la ligne retombe sur sa dotation
- * 2026. Libellés du document, à titre de rapprochement seulement.
+ * Feuille « Dépenses »  colonne « Prévisions 2027 » (colonne K) de
+ * `COLLECTIF_2026_CB-2026-004_20261130_193200(1).xlsx` — 187 imputations  dont
+ * 140 chiffrées (34 arbitrées à 0 F) 
+ * total 12 181 465 350 F.
+ * `null` = la case est vide AU DOCUMENT : ce n'est pas un zéro, la ligne retombe sur sa dotation 2026.
+ * Les 14 imputations du personnel (661000, 662001→662260, 664200) portent au document une formule
+ * `=J×1,29098` : le ré-enregistrement du fichier l'a effacée, la case est donc vide — arbitrage du 03/12,
+ * elles retombent sur 2026. 669600 est tenu à sa valeur retapée dans le fichier, 286 460 000 F.
+ * Les 31 codes ci-dessous sont chiffrés au document SANS ligne au classeur : ils sont listés ici pour
+ * le porter, et ouverts par CREATIONS_DEPENSE.
  */
+    // colonne K du fichier
     private const PREVISIONS_DEPENSES = [
-        '171400' => 794575000,  // Dettes bancaire
+        '171400' => 350000000,  // Dettes bancaires
         '211100' => 5000000,  // Immatriculation du domaine foncier HGY
         '211102' => 10000000,  // Etudes des projets de marchés et maturation
-        '211103' => 35000000,  // Maitrise d'œuvres
+        '211103' => 35000000,  // Maitrise d'oeuvres
         '211106' => 5000000,  // Inventaire général de base
-        '231300' => null,  // Construction d'un bâtiment (R+2 avec sous-sol et maitrise 
-        '231301' => null,  // Construction de deux salles mortuaires de 250 places chacu
+        '231300' => 1000000000,  // Construction d'un bâtiment (R+4) pour  HGY
+        '231301' => null,  // Construction de deux salles mortuaires de 250 places chacune
         '231302' => 100000000,  // Peinture sur les bâtiments de l'HGY
         '231303' => null,  // Mise à niveau des tableaux électriques
-        '241210' => 120000000,  // Réfection des résidences et des bureaux de l'HGY
-        '241211' => null,  // Réamenagement et rénovation des urgences
-        '241213' => 60000000,  // Réamenagement et rénovation de la pédiatrie
-        '241214' => 60000000,  // Rénovation du haut standing
-        '241215' => 85000000,  // Réamenagement d'un entrepôt et amenagement de la laverie
-        '241216' => 75425000,  // Acquisition des équipements d'ORL
-        '241217' => 45521757,  // Acquisition des équipements d'ophtalmologie
-        '241218' => null,  // Réamenagement Centrale d'oxygène
-        '241219' => 30000000,  // Réamenagement parking exterieur
-        '241220' => 25000000,  // Réamenagement et acquisition d'autres équipements
-        '241221' => 100000000,  // Climatisation des salles de soins et des services
-        '241222' => 15000000,  // Mises à niveau de l'éclairage à l'HGY
-        '241223' => 40000000,  // Réhabilitation de la buanderie (équipements dédiés à la co
-        '241224' => 25000000,  // Réfection de la salle de conférences et salle des réunions
+        '231304' => null,  // Réfection du bâtiment VVIP (Haut-standing)/Bâtiment VIP(CIBA)
+        '241210' => 120000000,  // Réfection des résidences et des bureaux de l'HGY (réhabilitation)
+        '241211' => null,  // Réaménagement et rénovation des urgences
+        '241213' => null,  // Réamenagement et rénovation de la pédiatrie
+        '241214' => null,  // Rénovation du haut standing
+        '241215' => null,  // Réaménagement d'un entrepôt et aménagement de la laverie
+        '241216' => 0,  // Acquisition des équipements d'ORL
+        '241217' => 400000000,  // Acquisition des équipements d'ophtalmologie
+        '241218' => null,  // Réaménagement Centrale d'oxygène
+        '241219' => null,  // Réaménagement Parking extérieur
+        '241220' => 25000000,  // Réaménagement et acquisition d'autres équipements
+        '241221' => 50000000,  // Climatisation des salles de soins et des services
+        '241222' => 15000000,  // Mise à niveau de l'éclairage à l'HGY
+        '241223' => 40000000,  // Réhabilitation de la buanderie (équipements dédiés à la couture)
+        '241224' => null,  // Réfection de la salle de conférences et salle des réunions de la DG de l'HGY
         '241225' => 60000000,  // Réfection chambres mortuaires (ancienne morgue)
-        '241226' => 60000000,  // Réhabilitation du service des consultation externe
+        '241226' => null,  // Réhabilitation du service des consultation externe
         '241227' => 25000000,  // Extension de la vidéo surveillance
         '241228' => 10000000,  // Rénovation des éléments de sécurité incendie (extincteurs)
-        '241229' => 41000000,  // Extension, délocalisation et équipements de Physiothérapie
-        '241230' => 60000000,  // Réamenagement de la Réanimation
-        '241231' => 40000000,  // Aménagement et équipement d'un gymnase
-        '241232' => 30000000,  // Aménagement entrée principale HGY
-        '241233' => 40000000,  // Réhabilitation des voies et réseaux interne (plomberie et 
+        '241229' => 0,  // Extension, délocalisation et équipements de Physiothérapie
+        '241230' => null,  // Réaménagent de la réanimation
+        '241231' => 0,  // Aménagement et équipement d'un gymnase
+        '241232' => null,  // Aménagement entrée principale HGY
+        '241233' => 50000000,  // Réhabilitation des voies et réseaux interne (plomberie et réhabilitation des …
         '243100' => null,  // Acquisition du matériel roulant
-        '244390' => 20000000,  // Acquisition des talkie walkie
-        '244391' => 5000000,  // Acquisition Scooter et tricycles
-        '244392' => 15000000,  // Acquisition du matériel et produits d'entretien
-        '244393' => 139000000,  // Acquisition équipements et matériels informatiques
-        '244394' => 40000000,  // Acquisition d'un logiciel informatique
-        '244395' => 76520000,  // Matériel et mobilier de bureau
+        '244390' => null,  // Acquisition des talkie-walkie
+        '244391' => null,  // Acquisition Scooter et tricycles
+        '244392' => 10000000,  // Acquisition du matériel et produits d'entretien
+        '244393' => 150000000,  // Acquisition équipements et matériels informatique
+        '244394' => 250000000,  // Acquisition d'un logiciel informatique
+        '244395' => 75000000,  // Materiel de mobilier de bureau
         '244396' => null,  // Acquisition de générateurs de dialyse et salles d'eau
         '244397' => null,  // Acquisition d'un incinérateur
-        '244398' => null,  // Matériel du Bloc Opératoire (microscope opératoire, tables
+        '244398' => null,  // Matériel du Bloc Opératoire (microscope opératoire, tables opératoires et bis…
         '244399' => 50000000,  // Matériel des Soins Intensifs
-        '244400' => null,  // Acquisition appareil de levage (ascensseurs)
-        '244401' => 18480000,  // Equipements de Buanderie et acquisition du matériel de cou
+        '244400' => null,  // Acquisition appareil de levage (ascenseurs)
+        '244401' => null,  // Equipements de Buanderie et acquisition du materiel de couture
         '244402' => 30000000,  // Equipement de stérilisation
         '244403' => 100000000,  // Matériel d'Hospitalisation et des soins
-        '244404' => 613478243,  // Autres acquisitions d'équipements médicaux (équipements St
-        '244405' => null,  // Réhabilitation et installation des équipements de la cuisi
-        '244406' => null,  // Extension, délocalisation et équipements de Physiothérapie
+        '244404' => 200000000,  // Autres acquisitions d'équipements médicaux (équipements Stomatologie)
+        '244405' => null,  // Réhabilitation et installation des équipements de la cuisine
+        '244406' => null,  // Extension, délocalisation et équipement de physiothérapie
         '244407' => null,  // Acquisition d'un scanner
         '244408' => null,  // Acquisition d'un nouveau scanner
-        '244409' => 5000000,  // Immobilisations corporelles et autres aménagements (équipe
-        '244410' => 3898775,  // Acquisition des équipements médicaux de pointe
+        '244409' => 50000000,  // Immobilisations corporelles et autres aménagement (équipement électriques, gr…
+        '244410' => 0,  // Acquisition des équipements médicaux de pointe
         '244411' => 400000000,  // Acquisition du matériel médical
-        '244412' => 1500000000,  // Acquisition d'appareil de robotique
+        '244412' => 0,  // Acquisition d'appareil de robotique
         '244413' => 50000000,  // Acquisition des couveuses mobiles
-        '244414' => 30000000,  // Confection de 5 000 draps
-        '244415' => 135000000,  // Fourniture et installation des équipements de chirurgie
-        '601300' => 242591000,  // Fournitures de bureau
+        '244414' => 10000000,  // Confection de 5000 draps
+        '244415' => 135000000,  // Fourniture et instllation des équipements de Neurochirurgie
+        '601300' => 200000000,  // Fournitures de bureau
         '601301' => 15855350,  // Documentation et Bibliothèque
-        '601500' => 141000000,  // Fournitures Informatiques
-        '601501' => 138409000,  // Produits de lessive, de Nettoyage et d'entretien
+        '601500' => 150000000,  // Fournitures Informatiques
+        '601501' => 12000000,  // Produits de lessive, de Nettoyage et d'entretien
         '601502' => 50000000,  // Hygiène et assainissement
+        '601701' => 10100000,  // Frais d'acquisition des kits, intrants, produits et consommables médicaux et …
+        '601800' => 0,  // Acquisition des kits pour les maladies non transmissibles
+        '601801' => 0,  // Achats de consommables et matériels médicaux de dépistage
+        '601805' => 0,  // Acquisition des produits et consommables de prévention des maladies émergente…
+        '601806' => 0,  // Acquisition des intrants et consommables pour la fabrication des solutions hy…
+        '601810' => 0,  // Acquisition des kits pour les maladies transmissibles
         '601900' => null,  // Autres produits et petit matériel
         '605090' => 35000000,  // Eau
-        '605190' => 213000000,  // Electricité
+        '605190' => 200000000,  // Electricité
         '605300' => null,  // Gaz butane
-        '605500' => 69945000,  // Gasoil
+        '605500' => 50000000,  // Gasoil
         '605600' => 60000000,  // Carburants et lubrifiants
-        '606040' => 30000000,  // Frais d'impression documents
+        '606040' => 30300000,  // Frais d'impression documents
+        '606100' => 3700000,  // Frais d'acquisition, de production et de diffusion des supports de communicat…
+        '606102' => 0,  // Édition, impression et diffusion du guide local d'antibiothérapie.
+        '606103' => 0,  // Acquisition des supports de communication pour les maladies transmissibles
+        '606502' => 0,  // Supports et fournitures pour les audits trimestriels d'observance de l'hygièn…
+        '606503' => 0,  // Production et édition des rapports semestriels de résistance bactérienne du l…
         '606600' => 500000000,  // Traitement du Cancer (médicaments anticancéreux)
-        '606601' => 41185000,  // Prise en charges patients
+        '606601' => 40000000,  // Prise en charge des patients
         '606602' => null,  // Produits médicaux consommés
         '606603' => null,  // Fourniture de cardiologie interventionnelle
-        '606604' => 5000000,  // Prise en charge en chirurgie cardiaque
+        '606604' => null,  // Prise en charge en chirurgie cardiaque
         '606605' => 20000000,  // Fournitures Anatomopathologie
-        '606606' => 341494093,  // Fournitures de Laboratoire et modernisation salle bactério
-        '606607' => 15000000,  // Fournitures de fluides médicaux
-        '606608' => 411505907,  // Denrées alimentaires, fournitures cuisine
-        '606609' => 2000000,  // Medecine du travail
+        '606606' => 300000000,  // Fournitures de Laboratoire et modernisation salle bactérie
+        '606607' => 15000000,  // Fourniture de fluides médicaux
+        '606608' => 380000000,  // Denrées alimentaires, fournitures cuisine
+        '606609' => 10000000,  // Médecine du travail
         '606610' => 70000000,  // Fourniture de Radiologie
-        '606611' => 900000000,  // Consommables de dialyse
-        '606612' => 25000000,  // Maitrise d'œuvres hémodialyse
-        '606613' => 10000000,  // Transplantation rénale -soins et médicaments
-        '606614' => 186909000,  // Autres matières et fournitures imprévues
-        '606615' => 77664000,  // Pièces de rechange et accessoires
+        '606611' => 1300000000,  // Consommables de Dialyse
+        '606612' => 25000000,  // Maitrise d'oeuvres hémodialyse
+        '606613' => 10000000,  // Transplantation rénale-soins et médicaments
+        '606614' => 200000000,  // Autres matières et fournitures imprévues
+        '606615' => 60000000,  // Pieces de rechange et accessoires
         '606616' => 20000000,  // Habillement (lit, personnel et bloc opératoire)
-        '610301' => 1000000000,  // Achat Produits pharmaceutiques
-        '611040' => 7364000,  // Autres frais de transport (Fret, droits de douanes ....)
+        '610301' => 1000000000,  // Achat Produit pharmaceutiques
+        '611040' => 10000000,  // Autres frais de transport (Fret, droits de douanes...)
         '611101' => 7000000,  // Transport du personnel
+        '611200' => 0,  // Fournitures et prestations de service pour édition, impression et distributio…
         '611690' => 10000000,  // Frais de mission
-        '613200' => 12000000,  // Honoraires et frais d'actes et contentieux
+        '613200' => 15000000,  // Honoraires et frais d'actes et contentieux
         '614300' => 5000000,  // Entretien des voies et réseau internes
-        '614301' => 1000000,  // Mise en conformité des plaques d'orientation au bilinguism
-        '614302' => 10000000,  // Entretien des terrains et espaces verts
-        '614700' => 155000000,  // Maintenance Plateau Technique d'Imagerie et autres équipem
-        '614701' => 43144650,  // Maintenance des appareils de levage de l'HGY
-        '614702' => 74500000,  // Maintenance équipements d'Hémodialyse et des autres appare
+        '614301' => 10000000,  // Mise en Conformité des plaques d'orientation au bilinguisme
+        '614302' => null,  // Entretien des terrains et espaces verts
+        '614700' => 150000000,  // Maintenance Plateau Technique d'imagerie et autres équipements
+        '614701' => 40000000,  // Maintenance des appareils de levage de l'HGY
+        '614702' => 115000000,  // Maintenance équipements d'Hémodialyse et des autres appareils
         '617100' => 150000000,  // Fêtes et cérémonies
-        '619000' => 40000000,  // Frais de Postes et Télécommucations
-        '619001' => 16000000,  // Communication hospitalière
-        '619010' => 90000000,  // Remises et cas sociaux - indigences
+        '617200' => 0,  // Frais d'études, de recherches et de prestations intellectuelles
+        '617300' => 0,  // Frais de colloques, séminaires et conférences (Organiser des activités de pro…
+        '617305' => 0,  // Frais de colloques, séminaires et conférences (réunions trimestrielles du com…
+        '617306' => 0,  // Frais de colloques, séminaires et conférences (ateliers d'élaboration et de v…
+        '617308' => 0,  // Ateliers d'élaboration des protocoles de gestion des déchets
+        '617314' => 0,  // Frais de communication, de promotion de la santé et d'organisation des activi…
+        '617315' => 18250000,  // Organisation des journées scientifiques annuelles de l'HGY
+        '617902' => 0,  // Autres frais de relations publiques et de communication (Éditer et imprimer q…
+        '617903' => 0,  // Autres frais de relations publiques et de communication (organisation des cam…
+        '617904' => 0,  // Autres frais de relations publiques et de communication (accompagner le fonct…
+        '618202' => 0,  // Organisation de séminaires, colloques, conférences, comités et groupes de tra…
+        '619000' => 40000000,  // Frais de postes et Télécommunications
+        '619001' => 5000000,  // Communication hospitalière
+        '619010' => 125000000,  // Remises et cas sociaux-indigences
         '619011' => 600000,  // Frais de tenue de compte (banque)
         '619030' => 500000,  // Frais de location véhicules
         '619051' => 3000000,  // Honoraire traducteur bilingue
         '619080' => 3000000,  // Annonces légales
         '619120' => 12000000,  // Entretien des constructions
         '619130' => 12000000,  // Entretien du matériel de transport
-        '619140' => 4500000,  // Entretien du matériels, équipements et mobiliers
-        '619300' => 10000000,  // Frais de gardiennage (materiel de securité)
-        '641400' => 80000000,  // Frais de Session du Conseil d'Administation
-        '641402' => 30000000,  // Frais de gestion des Comités et des Commissions
-        '641403' => 4780000,  // Droits de régulation MP et LC (0,50%)
-        '641404' => 6470000,  // Assurances matériel de transport
-        '641405' => 11000000,  // Frais de colloques et séminaires
-        '641406' => 13755000,  // Autres dons
-        '641408' => 3000000,  // Frais d'étude et de Recherche Médicales
-        '641409' => 323213659,  // Dette commerciale (dette antérieure)
+        '619140' => 10000000,  // Entretien du matériel, équipements et mobiliers
+        '619300' => 10000000,  // Frais de gardiennage (materiel de sécurité)
+        '633100' => 0,  // Frais de formation et de perfectionnement du personnel (prévention, dépistage…
+        '633101' => 0,  // Frais de formation et de perfectionnement du personnel (renforcement des capa…
+        '633103' => 0,  // Frais de formation et de perfectionnement du personnel (organisation des simu…
+        '633104' => 0,  // Frais de formation et de perfectionnement du personnel (fAtelier sur les mesu…
+        '633105' => 0,  // Frais de formation et de perfectionnement du personnel (Atelier sur les mesur…
+        '633106' => 0,  // Frais de formation et de renforcement des capacités du personnel en préventio…
+        '638100' => 0,  // Frais de transport et de logistique des équipes de terrain pour les activités…
+        '638101' => 0,  // Frais de mission et de tournée à l'intérieur (transport et logistique des équ…
+        '641400' => 80000000,  // Frais de Session du Conseil d'Administration
+        '641402' => 30000000,  // Frais de gestions des Comités et des Commissions
+        '641403' => 10000000,  // Droits de régulations MP et LC (0,50%)
+        '641404' => 10000000,  // Assurances materiel de transport
+        '641405' => 5000000,  // Frais de colloques et séminaires
+        '641406' => 10000000,  // Autres dons
+        '641408' => 23800000,  // Frais d'etude et Recherche Médicales
+        '641409' => 400000000,  // Dette commerciale (dette antérieure)
         '641900' => 15000000,  // Autres pertes diverses (personnels 75%)
         '641901' => 5000000,  // Autres pertes diverses (Evadés)
-        '641902' => 7972903,  // Autres pertes diverses (Remises, gratuités)
-        '641903' => 36000000,  // Dette fiscale
+        '641902' => 20000000,  // Autres pertes diverses (Remises, gratuités)
+        '641903' => 100000000,  // Dette fiscale
         '642100' => 6000000,  // Frais d'activités sportives internes
         '642102' => 2000000,  // Lutte contre la corruption
-        '642103' => 500000000,  // Convention pour l'acquisition d'un angiographe
-        '642500' => 62275000,  // Frais de gestion de la Commission de passation des Marchés
-        '661000' => 1031000000,  // Salaires de base
-        '662001' => 51884400,  // Prime de prestations de soins
-        '662003' => 144571653,  // Prime d'ancieneté
-        '662004' => 173018000,  // Prime de garde
-        '662005' => 211734757,  // Prime de non logement
-        '662006' => 28017180,  // Prime de Technicité
-        '662007' => 11905000,  // Indemnité de Caisse
-        '662008' => 189072270,  // Indemnité de Transport
-        '662009' => 27125400,  // Indemnité entretien de véhicules
-        '662010' => 5571431,  // Indemnité de Représentation
-        '662011' => 27590000,  // Indemnité de sujétion
-        '662012' => 73381145,  // Autres Indemnités diverses
-        '662260' => 131351202,  // Prime d'astreinte et Santé Publique
-        '664200' => 287135560,  // Caisse Nationale de Prévoyance Sociale
+        '642103' => 600000000,  // Convention pour l'acquisition d'un angiographe
+        '642500' => 60000000,  // Frais de gestion de la Commission de passation des Marchés
+        '661000' => null,  // Salaires de base
+        '662001' => null,  // Prime de prestations de soins
+        '662003' => null,  // Prime d'ancieneté
+        '662004' => null,  // Prime de garde
+        '662005' => null,  // Prime de non-logement
+        '662006' => null,  // Prime de Technicité
+        '662007' => null,  // Indemnité de Caisse
+        '662008' => null,  // Indemnité de Transport
+        '662009' => null,  // Indemnité entretien de véhicules
+        '662010' => null,  // Indemnité de représentation
+        '662011' => null,  // Indemnité de sujétion
+        '662012' => null,  // Autres Indemnités diverses
+        '662260' => null,  // Prime d'astreinte et Santé Publique
+        '664200' => null,  // Caisse Nationale de Prévoyance Sociale
         '666300' => 3000000,  // Frais funéraires
-        '669100' => 30000000,  // Gratifications
+        '669100' => 10000000,  // Gratifications
         '669600' => 286460000,  // Prime de rendement
-        '669700' => 25475000,  // Indemnités pour travaux spéciaux
-        '669701' => 38000000,  // Autres frais de personnel (bonne séparation)
-        '669702' => 20000000,  // Prime de Panier
-        '669703' => 20394000,  // Prime et Bonifications
-        '669704' => 2400000,  // Prime sur les prescriptions
+        '669700' => 25000000,  // Indemnités pour travaux spéciaux
+        '669701' => 30000000,  // Autres frais de personnel (bonne séparation)
+        '669702' => 0,  // Prime de Panier
+        '669703' => 20000000,  // Prime et Bonifications
+        '669704' => 5000000,  // Prime sur les prescriptions
         '669705' => 1024000000,  // Prime quotes parts pour tous
         '669706' => 35000000,  // Gratifications personnels d'hémodialyse (CSU)
-        '669707' => 18464440,  // Frais de stage, de formation et coopération
+        '669707' => 32900000,  // Frais de stage, de formation et coopération
         '679100' => null,  // Intérêts sur découverts bancaires
-        '679101' => 5000000,  // Intérêts sur emprunts à LMT
+        '679101' => 5000000,  // Intérêts sur emprunts a LMT
         '679102' => null,  // Autres frais financiers
+    ];
+
+/**
+ * Imputations chiffrées au document et vivantes dans la nomenclature 2027, mais sans ligne au classeur 2027 : 31 codes, total 32,050,000 F. Ouvrir est la décision du 03/12 — « les lignes ajoutées, ces lignes
+ * aussi ». Une imputation absente de la nomenclature de l'exercice n'est pas ouverte : elle est nommée.
+ */
+    // code => montant 2027 du document
+    private const CREATIONS_DEPENSE = [
+        '601701' => 10100000,  // Frais d'acquisition des kits, intrants, produits et consommables médicaux et …
+        '601800' => 0,  // Acquisition des kits pour les maladies non transmissibles
+        '601801' => 0,  // Achats de consommables et matériels médicaux de dépistage
+        '601805' => 0,  // Acquisition des produits et consommables de prévention des maladies émergente…
+        '601806' => 0,  // Acquisition des intrants et consommables pour la fabrication des solutions hy…
+        '601810' => 0,  // Acquisition des kits pour les maladies transmissibles
+        '606100' => 3700000,  // Frais d'acquisition, de production et de diffusion des supports de communicat…
+        '606102' => 0,  // Édition, impression et diffusion du guide local d'antibiothérapie.
+        '606103' => 0,  // Acquisition des supports de communication pour les maladies transmissibles
+        '606502' => 0,  // Supports et fournitures pour les audits trimestriels d'observance de l'hygièn…
+        '606503' => 0,  // Production et édition des rapports semestriels de résistance bactérienne du l…
+        '611200' => 0,  // Fournitures et prestations de service pour édition, impression et distributio…
+        '617200' => 0,  // Frais d'études, de recherches et de prestations intellectuelles
+        '617300' => 0,  // Frais de colloques, séminaires et conférences (Organiser des activités de pro…
+        '617305' => 0,  // Frais de colloques, séminaires et conférences (réunions trimestrielles du com…
+        '617306' => 0,  // Frais de colloques, séminaires et conférences (ateliers d'élaboration et de v…
+        '617308' => 0,  // Ateliers d'élaboration des protocoles de gestion des déchets
+        '617314' => 0,  // Frais de communication, de promotion de la santé et d'organisation des activi…
+        '617315' => 18250000,  // Organisation des journées scientifiques annuelles de l'HGY
+        '617902' => 0,  // Autres frais de relations publiques et de communication (Éditer et imprimer q…
+        '617903' => 0,  // Autres frais de relations publiques et de communication (organisation des cam…
+        '617904' => 0,  // Autres frais de relations publiques et de communication (accompagner le fonct…
+        '618202' => 0,  // Organisation de séminaires, colloques, conférences, comités et groupes de tra…
+        '633100' => 0,  // Frais de formation et de perfectionnement du personnel (prévention, dépistage…
+        '633101' => 0,  // Frais de formation et de perfectionnement du personnel (renforcement des capa…
+        '633103' => 0,  // Frais de formation et de perfectionnement du personnel (organisation des simu…
+        '633104' => 0,  // Frais de formation et de perfectionnement du personnel (fAtelier sur les mesu…
+        '633105' => 0,  // Frais de formation et de perfectionnement du personnel (Atelier sur les mesur…
+        '633106' => 0,  // Frais de formation et de renforcement des capacités du personnel en préventio…
+        '638100' => 0,  // Frais de transport et de logistique des équipes de terrain pour les activités…
+        '638101' => 0,  // Frais de mission et de tournée à l'intérieur (transport et logistique des équ…
     ];
 
 /**
@@ -321,6 +425,8 @@ class Previsions2027ClasseurSeeder extends Seeder
             );
         }
 
+        $ouvertes = $this->ouvrirLignes($exercice);
+
         $bilans = [];
         foreach (['depense', 'recette'] as $type) {
             $bilans[$type] = $this->porter(
@@ -330,7 +436,90 @@ class Previsions2027ClasseurSeeder extends Seeder
             );
         }
 
-        $this->direBilan($exercice, $bilans);
+        $this->direBilan($exercice, $bilans, $ouvertes);
+    }
+
+    /**
+     * Ouvre les imputations que `CREATIONS_DEPENSE` chiffre et que le classeur ne liste pas.
+     *
+     * Deux temps, comme pour `préalable()` : la nomenclature de l'exercice est résolue pour TOUS les codes
+     * avant la première sauvegarde. Un code sans imputation 2027, une imputation en corbeille ou deux
+     * imputations du même code refusent toute la passe — ouvrir dix lignes et échouer à la onzième laisse
+     * un classeur augmenté malgré lui, et la relance ne le démonte pas.
+     *
+     * Une ligne déjà ouverte n'est pas un obstacle : c'est le signe que la passe est déjà passée, et elle
+     * est épargnée — `porter()` vérifiera son montant.
+     *
+     * @return array{ouvertes: list<string>, déjà: list<string>, montant: float}
+     */
+    private function ouvrirLignes(Exercice $exercice): array
+    {
+        $classeur = $this->classeur($exercice, 'depense');
+        $lignes = $this->lignesParCode($classeur->id, 'depense');
+
+        $bilan = ['ouvertes' => [], 'déjà' => [], 'montant' => 0.0];
+        $obstacles = [];
+        $àouvrir = [];
+
+        foreach (self::CREATIONS_DEPENSE as $code => $montant) {
+            if (isset($lignes[$code])) {
+                $bilan['déjà'][] = $code;
+                continue;
+            }
+
+            $imputations = NomenclatureBudgetaire::withoutGlobalScopes()
+                ->withTrashed()
+                ->where('exercice_id', $exercice->id)
+                ->whereRaw('trim(code) = ?', [$code])
+                ->get();
+
+            $vivantes = $imputations->reject->trashed();
+
+            if ($imputations->isEmpty()) {
+                $obstacles[] = "$code : aucune imputation {$exercice->annee} dans la nomenclature — le"
+                    . ' document chiffre une imputation que l\'exercice ne connaît pas.';
+                continue;
+            }
+
+            if ($vivantes->isEmpty()) {
+                $obstacles[] = "$code : imputation {$exercice->annee} n°{$imputations->first()->id} en"
+                    . ' corbeille — rouvrir la nomenclature est une décision d\'écran.';
+                continue;
+            }
+
+            if ($vivantes->count() > 1) {
+                $obstacles[] = "$code : " . $vivantes->count() . " imputations {$exercice->annee} vivantes pour ce"
+                    . ' code (' . $vivantes->pluck('id')->implode(', ') . ') : laquelle ouvrir est une'
+                    . ' décision, pas un tri.';
+                continue;
+            }
+
+            $àouvrir[$code] = [$vivantes->first()->id, (float) $montant];
+        }
+
+        if ($obstacles !== []) {
+            throw new RuntimeException(
+                "Aucune ligne ouverte, aucun montant porté — " . count($obstacles)
+                . " imputation(s) du document impossible(s) à ouvrir :\n  • " . implode("\n  • ", $obstacles)
+            );
+        }
+
+        foreach ($àouvrir as $code => [$nomenclatureId, $montant]) {
+            LigneBudgetaire::create([
+                'budget_id' => $classeur->id,
+                'nomenclature_id' => $nomenclatureId,
+                'budget_initial' => $montant,
+                'observations' => "Ouverte d'après COLLECTIF_2026_CB-2026-004 (feuille DEPENSES, colonne K"
+                    . " « Prévisions {$exercice->annee} ») — le classeur {$exercice->annee} ne la listait pas.",
+            ]);
+
+            $bilan['ouvertes'][] = "$code : " . number_format($montant, 0, ',', ' ') . ' F';
+            $bilan['montant'] += $montant;
+        }
+
+        $classeur->recalculerTotaux();
+
+        return $bilan;
     }
 
     /**
@@ -459,9 +648,27 @@ class Previsions2027ClasseurSeeder extends Seeder
         return $bilan;
     }
 
-    /** @param array<string, array> $bilans */
-    private function direBilan(Exercice $exercice, array $bilans): void
+    /**
+     * @param array<string, array> $bilans
+     * @param array{ouvertes: list<string>, déjà: list<string>, montant: float} $ouvertes
+     */
+    private function direBilan(Exercice $exercice, array $bilans, array $ouvertes): void
     {
+        if ($ouvertes['ouvertes'] !== []) {
+            $this->say("Lignes ouvertes d'après le document — " . count($ouvertes['ouvertes'])
+                . ' imputation(s) du classeur ' . $exercice->annee . ' pour '
+                . number_format($ouvertes['montant'], 0, ',', ' ') . ' F :');
+            foreach (array_slice($ouvertes['ouvertes'], 0, 12) as $d) {
+                $this->say("     • $d");
+            }
+            if (count($ouvertes['ouvertes']) > 12) {
+                $this->say('     • … et ' . (count($ouvertes['ouvertes']) - 12) . ' autre(s)');
+            }
+        } elseif ($ouvertes['déjà'] !== []) {
+            $this->say('Lignes du document déjà ouvertes dans le classeur : ' . count($ouvertes['déjà'])
+                . ' (' . implode(', ', $ouvertes['déjà']) . ') — aucune ligne ajoutée.');
+        }
+
         foreach ($bilans as $type => $b) {
             $config = $this->config($type);
             $this->say("{$config['nom']} {$exercice->annee} — classeur {$b['classeur']} :");
@@ -559,7 +766,7 @@ class Previsions2027ClasseurSeeder extends Seeder
             ->whereNull('deleted_at')
             ->orderBy('id')
             ->get() as $ligne) {
-            $code = trim((string) ($ligne->nomenclature->code ?? $ligne->code_nomenclature ?? ''));
+            $code = (string) ($ligne->nomenclature->code ?? $ligne->code_nomenclature ?? '');
             if ($code === '') {
                 continue;
             }
