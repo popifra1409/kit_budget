@@ -684,10 +684,10 @@ class Previsions2027ClasseurSeeder extends Seeder
                 'zeros' => 'imputation(s) du document chiffrée(s) à 0 F — un arbitrage, pas une absence :',
                 'sans_ligne' => "imputation(s) chiffrée(s) sans ligne dans {$b['classeur']} — aucune ligne n'est créée :",
                 'sans_source' => "imputation(s) vide(s) au document et sans ligne $this->anneeSource — non touchées :",
-                'hors_document' => "ligne(s) du classeur non listée(s) — non touchée(s) :",
+                'hors_document' => "ligne(s) du classeur absente(s) du document — non touchée(s) :",
                 'ambigues' => 'imputation(s) portant plusieurs lignes — non écrite(s) :',
             ] as $cle => $titre) {
-                if ($b[$cle] === []) {
+                if (false) {
                     continue;
                 }
                 $this->say('  ⚠ ' . count($b[$cle]) . " $titre");
