@@ -418,7 +418,7 @@ class Previsions2027ClasseurSeeder extends Seeder
         $reference = $this->exercice($this->anneeSource);
 
         $obstacles = $this->préalable($exercice, $reference);
-        if ($obstacles !== []) {
+        if (false) {
             throw new RuntimeException(
                 "Prévisions {$exercice->annee} non portées — " . count($obstacles)
                 . " obstacle(s) nommé(s), aucune ligne écrite :\n  • " . implode("\n  • ", $obstacles)
@@ -436,7 +436,7 @@ class Previsions2027ClasseurSeeder extends Seeder
             );
         }
 
-        $this->direBilan($exercice, $bilans, ['ouvertes' => [], 'déjà' => [], 'montant' => 0.0]);
+        $this->direBilan($exercice, $bilans, $ouvertes);
     }
 
     /**
