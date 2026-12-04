@@ -21,6 +21,13 @@ class ListRecetteReelles extends ListRecords
                 ->outlined()
                 ->url(fn() => RecetteReelleResource::getUrl('suivi')),
 
+            Actions\Action::make('saisie_ac')
+                ->label('Registre AC')
+                ->icon('heroicon-o-pencil-square')
+                ->color('success')
+                ->outlined()
+                ->url(fn() => RecetteReelleResource::getUrl('saisie-ac')),
+
             Actions\CreateAction::make()
                 ->label('Nouvelle Recette')
                 ->icon('heroicon-o-plus'),

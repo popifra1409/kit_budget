@@ -102,6 +102,16 @@ class BudgetPanelProvider extends PanelProvider
                     ->sort(5)
                     ->visible(fn() => auth()->check()
                         && auth()->user()->hasRole(['super_admin', 'admin'])),
+
+                // Le registre de l'AC est une page de ressource : v3 ne monte dans le menu que la
+                // ressource elle-même, jamais ses pages sœurs. Sans ce lien nommé, le seul accès
+                // passait par un bouton d'en-tête de la liste des recettes — introuvable.
+                \Filament\Navigation\NavigationItem::make('Registre des recettes de l\'AC')
+                    ->url(fn() => \App\Filament\Budget\Resources\RecetteReelleResource\Pages\SaisieRecettesAc::getUrl())
+                    ->icon('heroicon-o-clipboard-document-list')
+                    ->group('Recettes')
+                    ->sort(3)
+                    ->isActiveWhen(fn() => request()->routeIs('filament.budget.resources.recette-reelles.saisie-ac')),
             ])
             // Ordre et état des groupes du portail Budget (les resources déclarent leur $navigationGroup).
             // Les 4 groupes du quotidien restent ouverts et restent repliables au clic ;

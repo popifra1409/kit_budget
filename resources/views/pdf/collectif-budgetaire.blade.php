@@ -18,7 +18,7 @@
 <body>
 <div class="pied">
     {{ $structure?->sigle ?? $structure?->nom_structure }} — Collectif budgétaire {{ $collectif['numero'] }}
-    — exercice {{ $exercice['annee'] }} — édité le {{ now()->format('d/m/Y à H:i') }}
+    — exercice {{ $exercice['annee'] }}@if ($donnees['coupe']) · état {{ $donnees['bornes'][0] }}-{{ $donnees['bornes'][1] }} @endif— édité le {{ now()->format('d/m/Y à H:i') }}
 </div>
 
 @php $sigle = $structure?->sigle ?: null; @endphp

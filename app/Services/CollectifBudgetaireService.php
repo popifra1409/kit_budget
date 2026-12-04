@@ -22,7 +22,7 @@ use RuntimeException;
  */
 class CollectifBudgetaireService extends EtatBudgetaireGabarit
 {
-    public function construire(CollectifBudgetaire|int $collectif): array
+    public function construire(CollectifBudgetaire|int $collectif, ?int $anneeDepart = null): array
     {
         $collectif = $collectif instanceof CollectifBudgetaire
             ? $collectif
@@ -36,7 +36,18 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
         }
 
         $n = (int) $exercice->annee;
-        $annees = ['n_3' => $n - 3, 'n_2' => $n - 2, 'n_1' => $n - 1, 'n' => $n, 'n1' => $n + 1];
+        // Sans choix, l'état rend exactement la fenêtre qu'il a toujours rendue (N-3 … N+1), y compris
+        // son cran 2023 : la porte du départ n'est pas une façon de changer l'état par défaut.
+        $depart = $anneeDepart ?? $n - 3;
+        if ($anneeDepart !== null) {
+            $this->verifierDepart($collectif, $depart);
+        }
+
+        // Le départ COUPE les crans du passé, il ne fait pas glisser l'avenir : le bord droit reste
+        // N+1, l'année courante reste celle du collectif. Un collectif 2026 qui démarre en 2024 rend
+        // donc 2024 · 2025 · 2026 · 2027 — quatre colonnes au lieu de cinq, pas cinq colonnes décalées.
+        $crans = ['n_3' => $n - 3, 'n_2' => $n - 2, 'n_1' => $n - 1, 'n' => $n, 'n1' => $n + 1];
+        $annees = array_filter($crans, fn (int $annee): bool => $annee >= $depart);
         $exercices = $this->exercices($annees);
         $couvertes = $this->couvertes($annees, $exercices);
         $bpEnCours = ($n - 1) . '-' . ($n + 1);
@@ -57,6 +68,9 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
                 'libelle' => $exercice->libelle,
             ],
             'annees'        => $annees,
+            'depart'        => $depart,
+            'bornes'        => [array_values($annees)[0], $crans['n1']],
+            'coupe'         => $depart !== $crans['n_3'],
             'annees_couvertes' => $couvertes,
             'bp_anterieure' => ($n - 3) . '-' . ($n - 1),
             'bp_en_cours'   => $bpEnCours,
@@ -69,6 +83,56 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             'recettes'      => $this->section('recette', $annees, $exercices, $couvertes),
             'mouvements'    => $this->mouvementsDetailles($collectif),
         ];
+    }
+
+    /**
+     * Les années de départ que l'état accepte pour ce collectif. Le bord droit de la fenêtre ne bouge
+     * pas (N+1) : choisir un départ coupe une, deux ou trois colonnes du passé.
+     *
+     * Le cran gauche est celui de la fenêtre complète du classeur (N-3), pas une année de calendrier.
+     * Mesuré sur kit_budget le 03/12 : l'exercice 2023 porte 107 lignes de dépenses,
+     * 9 042 947 784 F de prévisions et 79 réalisations saisies pour 6 058 323 691 F. Ce sont ses
+     * RECETTES qui sont vides (aucune prévision rattachée à l'exercice) — la note de l'état le dit,
+     * et ce n'est pas une raison de priver la feuille de dépenses de son année la plus ancienne.
+     *
+     * Le plafond suit le collectif, pas l'exercice : un collectif ADOPTÉ peut faire commencer son état
+     * à l'année qu'il a couverte plus une (2027 pour CB-2026-004), puisque ses mouvements sont
+     * opposables. Un collectif `projet`, `annule` ou `fusionne` s'arrête à son propre exercice —
+     * tant qu'il n'a pas statué, ouvrir l'état sur l'année suivante imprimerait des prévisions
+     * qu'aucune décision n'a encore couvertes.
+     *
+     * @return list<int>
+     */
+    public function anneesProposables(CollectifBudgetaire $collectif): array
+    {
+        $n = (int) $collectif->exercice?->annee;
+        if (! $n) {
+            return [];
+        }
+
+        $plafond = $collectif->statut === 'adopte' ? $n + 1 : $n;
+
+        return range($n - 3, $plafond);
+    }
+
+    /**
+     * Le départ est une fenêtre, pas une saison : hors des années proposables, l'état refuserait de
+     * deviner laquelle des colonnes absentes il devait inventer.
+     */
+    protected function verifierDepart(CollectifBudgetaire $collectif, int $depart): void
+    {
+        $proposables = $this->anneesProposables($collectif);
+        if ($proposables === [] || in_array($depart, $proposables, true)) {
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            "L'état du collectif %s ne peut pas démarrer en %d : années proposables %s%s.",
+            $collectif->numero,
+            $depart,
+            implode(', ', $proposables),
+            $collectif->statut === 'adopte' ? '' : " (le collectif n'est pas adopté, il ne franchit pas son exercice)"
+        ));
     }
 
     /**
@@ -88,9 +152,13 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             ['libelle', null, 'Rubrique'],
         ];
 
-        $passnees = $type === 'depense'
-            ? [$annees['n_3'], $annees['n_2'], $annees['n_1']]
-            : [$annees['n_2'], $annees['n_1']];
+        // Le départ a pu couper un ou plusieurs crans du passé : le plan ne rend que ceux qui restent,
+        // et le taux des dépenses continue de s'accrocher à la dernière année passée présente.
+        $crans = $type === 'depense' ? ['n_3', 'n_2', 'n_1'] : ['n_2', 'n_1'];
+        $passnees = array_values(array_map(
+            fn (string $cran): int => $annees[$cran],
+            array_values(array_intersect($crans, array_keys($annees)))
+        ));
 
         foreach ($passnees as $i => $annee) {
             $colonnes[] = ['prev', [$annee], 'Prévisions ' . $annee];
@@ -100,13 +168,21 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             }
         }
 
-        $colonnes[] = ['prev', [$annees['n']], 'Prévisions ' . $annees['n']];
-        $colonnes[] = ['real', [$annees['n']], 'Réalisations ' . $annees['n']];
-        $colonnes[] = ['taux', $annees['n'], '%'];
+        if (isset($annees['n'])) {
+            $colonnes[] = ['prev', [$annees['n']], 'Prévisions ' . $annees['n']];
+            $colonnes[] = ['real', [$annees['n']], 'Réalisations ' . $annees['n']];
+            $colonnes[] = ['taux', $annees['n'], '%'];
+        }
         $colonnes[] = ['prev', [$annees['n1']], 'Prévisions ' . $annees['n1']];
-        $colonnes[] = ['total', [$annees['n'], $annees['n1']], 'TOTAL ' . $annees['n'] . '-' . $annees['n1']];
 
-        if ($type === 'depense') {
+        if (isset($annees['n'])) {
+            $colonnes[] = ['total', [$annees['n'], $annees['n1']],
+                'TOTAL ' . $annees['n'] . '-' . $annees['n1']];
+        }
+
+        // Le troisième total des dépenses couvre N-1 … N+1 : inutile dès que le départ a mangé N-1,
+        // il répéterait exactement l'assiette du total précédent.
+        if ($type === 'depense' && isset($annees['n_1'], $annees['n'])) {
             $colonnes[] = ['total', [$annees['n_1'], $annees['n'], $annees['n1']],
                 'TOTAL ' . $annees['n_1'] . '-' . $annees['n'] . '-' . $annees['n1']];
         }

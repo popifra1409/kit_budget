@@ -473,6 +473,9 @@ class CollectifBudgetaireResource extends Resource
     /**
      * Les deux boutons de l'état au gabarit du classeur soumis. La classe d'action est passée
      * parce que la liste et l'en-tête de fiche n'utilisent pas la même.
+     *
+     * Le modal porte l'année de départ de l'état : ce sont les colonnes du passé que l'on coupe,
+     * jamais le bord droit (N+1) ni l'année courante.
      */
     public static function etatConformeActions(string $classe): array
     {
@@ -484,37 +487,93 @@ class CollectifBudgetaireResource extends Resource
                 ->icon('heroicon-o-table-cells')
                 ->color('success')
                 ->visible($porte)
-                ->action(fn(CollectifBudgetaire $record) => static::telechargerEtatConforme($record, 'xlsx')),
+                ->form(static::etatConformeFormulaire())
+                ->modalSubmitActionLabel('Télécharger le classeur')
+                ->action(fn(CollectifBudgetaire $record, array $data) => static::telechargerEtatConforme($record, 'xlsx', static::departChoisi($data))),
 
             $classe::make('etatConformePdf')
                 ->label('État au gabarit (PDF)')
                 ->icon('heroicon-o-document-arrow-down')
                 ->color('danger')
                 ->visible($porte)
-                ->action(fn(CollectifBudgetaire $record) => static::telechargerEtatConforme($record, 'pdf')),
+                ->form(static::etatConformeFormulaire())
+                ->modalSubmitActionLabel('Télécharger le PDF')
+                ->action(fn(CollectifBudgetaire $record, array $data) => static::telechargerEtatConforme($record, 'pdf', static::departChoisi($data))),
         ];
     }
 
+    /**
+     * Le champ commun des deux modals. La liste vient du service — le modal ne peut proposer que ce
+     * que la garde accepte — et son premier choix est la fenêtre complète du classeur, celle que
+     * l'état rendait avant qu'on puisse la raccourcir.
+     *
+     * @return array<int, Forms\Component>
+     */
+    public static function etatConformeFormulaire(): array
+    {
+        return [
+            Forms\Components\Select::make('annee_depart')
+                ->label('Année où commence l\'état')
+                ->options(function (CollectifBudgetaire $record): array {
+                    $n = (int) $record->exercice?->annee;
+                    $complete = $n - 3;
+                    $fin = $n + 1;
+
+                    return collect(app(CollectifBudgetaireService::class)->anneesProposables($record))
+                        ->mapWithKeys(function (int $annee) use ($fin, $complete): array {
+                            $colonnes = $fin - $annee + 1;
+
+                            return [
+                                (string) $annee => $annee . ' — ' . $colonnes
+                                    . ' année' . ($colonnes > 1 ? 's' : '') . ', '
+                                    . ($annee === $complete ? 'fenêtre complète du classeur' : 'passé raccourci'),
+                            ];
+                        })
+                        ->all();
+                })
+                ->default(fn (CollectifBudgetaire $record): ?string => $record->exercice
+                    ? (string) ((int) $record->exercice->annee - 3)
+                    : null)
+                ->helperText('Choisir une année plus tardive retire ses colonnes du passé ; la fenêtre s\'arrête toujours à '
+                    . 'l\'exercice suivant celui du collectif.'),
+        ];
+    }
+
+    /** Le modal rend une chaîne ; hors liste ou vide, c'est la fenêtre complète qui part au service. */
+    public static function departChoisi(array $data): ?int
+    {
+        return filled($data['annee_depart'] ?? null) ? (int) $data['annee_depart'] : null;
+    }
+
     /** ✅ État de collectif au gabarit du classeur soumis : RECETTES puis DÉPENSES, nourri par les budgets et les prévisions. */
-    public static function telechargerEtatConforme(CollectifBudgetaire $collectif, string $format)
+    public static function telechargerEtatConforme(CollectifBudgetaire $collectif, string $format, ?int $depart = null)
     {
         try {
-            $donnees = app(CollectifBudgetaireService::class)->construire($collectif);
+            $donnees = app(CollectifBudgetaireService::class)->construire($collectif, $depart);
         } catch (\RuntimeException $e) {
             Notification::make()->title('État impossible')->body($e->getMessage())->danger()->persistent()->send();
             return null;
         }
 
-        $annee = $donnees['exercice']['annee'];
+        $anneeExercice = $donnees['exercice']['annee'];
+
+        // Le total ne se lit que sur une année que la fenêtre rend : démarrer à N+1 laisse
+        // l'exercice du collectif hors de l'état, et sa case n'existe tout simplement pas.
+        $anneeLue = isset($donnees['annees']['n']) ? $anneeExercice : $donnees['bornes'][1];
+
         $structure = ParametresStructure::where('actif', true)->first() ?? ParametresStructure::first();
 
-        if ((float) $donnees['depenses']['general'][$annee]['prev'] + (float) $donnees['recettes']['general'][$annee]['prev'] == 0.0) {
+        if ((float) $donnees['depenses']['general'][$anneeLue]['prev'] + (float) $donnees['recettes']['general'][$anneeLue]['prev'] == 0.0) {
             Notification::make()->title('État rendu sans montants')
-                ->body("Aucun budget ni prévision de recettes n'est rattaché à l'exercice {$annee} : les deux feuilles sortent à zéro.")
+                ->body("Aucun budget ni prévision de recettes n'est rattaché à l'exercice {$anneeLue} : les deux feuilles sortent à zéro.")
                 ->warning()->persistent()->send();
         }
 
-        $nom = 'COLLECTIF_' . $annee . '_' . $collectif->numero . '_' . now()->format('Ymd_His');
+        // Le nom porte l'exercice du collectif, puis la fenêtre quand elle est coupée : deux états
+        // d'un même collectif ne doivent pas sortir sous le même nom au seul horodatage près.
+        $nom = 'COLLECTIF_' . $anneeExercice
+            . ($donnees['coupe'] ? '_' . $donnees['bornes'][0] . '-' . $donnees['bornes'][1] : '')
+            . '_' . $collectif->numero . '_' . now()->format('Ymd_His');
 
         if ($format === 'xlsx') {
             return Excel::download(new CollectifBudgetaireExport($donnees, $structure?->sigle ?? 'CHUY'), $nom . '.xlsx');

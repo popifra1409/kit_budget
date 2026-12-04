@@ -14,7 +14,8 @@ use RuntimeException;
 /**
  * Porte dans le classeur 2027 les PRÉVISIONS telles qu'elles figurent au fichier
  * `COLLECTIF_2026_CB-2026-004_20261130_193200(1).xlsx` pour les DÉPENSES (feuille DEPENSES, colonne K
- * « Prévisions 2027 » — 187 imputations dont 140 chiffrées), et au classeur
+ * « Prévisions 2027 » — 187 imputations dont 154 chiffrées, 34 d'entre elles arbitrées à 0 F,
+ * 33 cases vides, 15 353 595 802,00 F), et au classeur
  * `Budget Programme 2025-2027 HGY.xlsx` pour les RECETTES (feuille RECETTES, colonne J — 81 imputations).
  * Arbitrage du 03/12 : « récupérer les montants à partir du fichier excel », la colonne K du collectif
  * faisant foi côté dépenses ; le volet recettes n'a pas été redit, il garde sa source — les deux volets
@@ -34,11 +35,12 @@ use RuntimeException;
  *      dotation finale 2026, c'est-à-dire ce que la recopie a posé (`getBudgetRectifieReel()` /
  *      `getMontantRectifieReel()`, jamais le montant initial de 2026). Ni case ni dotation ⇒ la ligne
  *      est nommée et laissée telle quelle. Un code que le document ne liste pas n'est pas touché.
- *      Les 14 imputations du personnel portent au fichier une formule `=J×1,29098` que son
- *      ré-enregistrement a effacée : la case est vide, elles retombent donc sur 2026 — arbitrage du
- *      03/12, « retomber 2026 ». 669600 garde sa valeur retapée dans le fichier, 286 460 000 F, et non
- *      les 369 814 025 F de l'export. 642103 est chiffrée à 600 000 000,02 F : arrondie au franc, règle
- *      de #71.
+ *      Les 14 imputations du personnel (661000, 662001→662260, 664200) sont chiffrées au fichier depuis
+ *      sa révision du 03/12, chacune à sa dotation 2026 × 1,29098 arrondie au franc — sauf 662260, tenue
+ *      à 168 571 726 F là où l'indexation rend 169 571 726,35 F : 1 000 000 F de moins, nommé au défaut
+ *      G05 de la sonde et non corrigé. 669600 porte 369 814 025 F, la valeur de l'export, plus sa
+ *      retapée de 286 460 000 F. 642103 est passée à 600 000 000 F pile : la règle d'arrondi au franc de
+ *      #71 n'a plus rien à mordre sur elle.
  *   2. ON ÉCRIT LA COLONNE DE SAISIE, JAMAIS LE RECTIFIÉ. Dépenses : `budget_initial`, que le crochet
  *      `saving` du modèle aligne seul sur la dotation réelle. Recettes : `montant_prevu_initial` PUIS
  *      `recalculerRectifie()` — le crochet `saving` des recettes n'aligne pas le rectifié, il ne calcule
@@ -53,16 +55,19 @@ use RuntimeException;
  *      des écritures. Une imputation chiffrée hors cette liste reste nommée sans ligne : ouvrir est une
  *      décision écrite dans le seeder, pas un effet de bord d'une colonne.
  *
- * Mesuré sur kit_budget le 2026-12-03 (sondes lecture seule /tmp/probe_k_vs_2026.php et
- * /tmp/probe_nomen_manquants.php) : 156 lignes au classeur 2027, toutes listées par le fichier — 109
- * reçoivent un chiffre (dont 30 en baisse, 26 en hausse, 6 remises à 0 F dont 244412 à
- * 1 500 000 000 F), 47 gardent leur dotation 2026. Total porté 15 011 253 348 F, soit
- * −512 830 427 F sur la recopie. S'y ajoutent 31 lignes ouvertes portant 32 050 000 F (28 à 0 F, plus
- * 601701 10 100 000, 606100 3 700 000, 617315 18 250 000) : classeur projeté à 15 043 303 348 F de
- * dépenses, soit 187 lignes. Le volet recettes, lui, retombe à 14 024 083 775 F (6 portées,
- * 73 déjà conformes, 23 retombées sur 2026) : l'écart de 1 019 219 573 F en faveur des dépenses est
- * celui des deux documents, il est imprimé et non corrigé — tenir l'équilibre est une saisie de
- * prévisions de recettes à l'écran, pas un effet de bord d'un seed.
+ * Mesuré sur kit_budget le 2026-12-03, après la révision du fichier (commits 987748d…c78b8c7), par la
+ * sonde `harnais/sonde_previsions_2027.php` (129 témoins, 0 KO) : le classeur 2027 tient 156 lignes,
+ * toutes listées par lui, et 31 imputations chiffrées sans ligne — les ouvertures de CREATIONS_DEPENSE,
+ * 32 050 000 F dont 28 à 0 F. 71 des 156 lignes reçoivent un chiffre (30 en baisse, 41 en hausse,
+ * 6 remises à 0 F dont 244412 venue de 1 500 000 000 F), 85 sont déjà conformes ; les 33 retombées sur
+ * la dotation 2026 se répartissent entre ces deux lots. Le portage déplace la dépense de
+ * 15 524 083 775 F à 15 790 025 802 F (+265 942 027 F) ; avec les ouvertures, le classeur tient
+ * 15 822 075 802,00 F, soit 187 lignes. Côté recettes, sur 81 imputations listées (57 chiffrées dont
+ * 151003 à 0 F, 24 vides, 140004 et 140007 sans ligne 2026 non plus), 7 lignes sont écrites — 5 parce
+ * que leur case est vide et que leur dotation 2026 diffère du classeur —, 72 sont conformes, 22
+ * retombées : le volet retombe à 14 781 073 213,00 F. L'écart de 1 041 002 589,00 F en faveur des
+ * dépenses est celui des deux documents ; il est imprimé et non corrigé — tenir l'équilibre est une
+ * saisie de prévisions de recettes à l'écran, pas un effet de bord d'un seed.
  *
  * Côté dépenses, 231304 (fusion du 03/12) est vide au document et sa dotation 2026 est à 0 F : retombée,
  * donc laissée à 0 F. Côté recettes, 140003 est la seule ligne du classeur que le document ne liste pas :
@@ -80,14 +85,13 @@ class Previsions2027ClasseurSeeder extends Seeder
     public int $anneeSource = 2026;
 
 /**
- * Feuille « Dépenses »  colonne « Prévisions 2027 » (colonne K) de
- * `COLLECTIF_2026_CB-2026-004_20261130_193200(1).xlsx` — 187 imputations  dont
- * 140 chiffrées (34 arbitrées à 0 F) 
- * total 12 181 465 350 F.
+ * Feuille « Dépenses », colonne « Prévisions 2027 » (colonne K) de
+ * `COLLECTIF_2026_CB-2026-004_20261130_193200(1).xlsx` — 187 imputations, dont 154 chiffrées
+ * (34 arbitrées à 0 F) et 33 vides, total 15 353 595 802,00 F.
  * `null` = la case est vide AU DOCUMENT : ce n'est pas un zéro, la ligne retombe sur sa dotation 2026.
- * Les 14 imputations du personnel (661000, 662001→662260, 664200) portent au document une formule
- * `=J×1,29098` : le ré-enregistrement du fichier l'a effacée, la case est donc vide — arbitrage du 03/12,
- * elles retombent sur 2026. 669600 est tenu à sa valeur retapée dans le fichier, 286 460 000 F.
+ * Les 14 imputations du personnel (661000, 662001→662260, 664200) sont chiffrées, chacune à sa dotation
+ * 2026 × 1,29098 arrondie au franc — sauf 662260, 1 000 000 F sous son indexation. 669600 est tenu à
+ * 369 814 025 F.
  * Les 31 codes ci-dessous sont chiffrés au document SANS ligne au classeur : ils sont listés ici pour
  * le porter, et ouverts par CREATIONS_DEPENSE.
  */
@@ -323,8 +327,9 @@ class Previsions2027ClasseurSeeder extends Seeder
 
 /**
  * Feuille « Recettes », colonne « Prévisions 2027 » (colonne J) de
- * `Budget Programme 2025-2027 HGY.xlsx` — 81 imputations, dont 1 arbitrées à 0 F,
- * total 11 500 000 000,00 F.
+ * `Budget Programme 2025-2027 HGY.xlsx` — 81 imputations, dont 57 chiffrées (1 arbitrée à 0 F :
+ * 151003) et 24 vides, total 12 356 989 438,00 F — soit 14 781 073 213,00 F au classeur une fois les
+ * 22 retombées 2026 revenues.
  * `null` = la case est vide AU DOCUMENT : ce n'est pas un zéro, la ligne retombe sur sa dotation
  * 2026. Libellés du document, à titre de rapprochement seulement.
  */
@@ -337,10 +342,10 @@ class Previsions2027ClasseurSeeder extends Seeder
         '140006' => null,  // Subvention spéciale MINSANTE pour acquisition des équipeme
         '140007' => null,  // Subvention spéciale MINFI (acquisition des ascenseurs)
         '140008' => null,  // Subvention spéciale MINEPAT pour acquisition d'un microsco
-        '140009' => null,  // Subvention spéciale MINSANTE pour acquisition ascenseur
+        '140009' => 0,  // Subvention spéciale MINSANTE pour acquisition ascenseur
         '140010' => null,  // Subvention spéciale MINFI (acquisition des générateurs d'h
         '140011' => null,  // Subvention spéciale MINFI (acquisition des nouveaux équipe
-        '140012' => null,  // Subvention spéciale MINFI (renouvellement des équipements 
+        '140012' => 0,  // Subvention spéciale MINSANTE (renouvellement des équipements 
         '140013' => null,  // Subvention spéciale MINEPAT pour acquisition des équipemen
         '143110' => 130000000,  // Dons et legs destinés à l'Investissement
         '143111' => null,  // Don Matériel de Chirugie cardiaque
@@ -396,6 +401,8 @@ class Previsions2027ClasseurSeeder extends Seeder
         '723903' => 50000000,  // Produits de d'hémathologie
         '723904' => 50000000,  // Produits des actes infirmiers
         '723905' => 50000000,  // Produits de médecine légale
+        '724100' => 15000000,  // Produits des loyers
+        '724500' => 850000000,  // Produits hotel sanitaire
         '731200' => 1600000000,  // Subvention de fonctionnement versée par l'Etat
         '731201' => null,  // Subvention MINFI pour la transplantation rénale
         '731202' => null,  // Subvention MINFI pour la prise en charge de la dette relat
@@ -418,7 +425,7 @@ class Previsions2027ClasseurSeeder extends Seeder
         $reference = $this->exercice($this->anneeSource);
 
         $obstacles = $this->préalable($exercice, $reference);
-        if (false) {
+        if ($obstacles !== []) {
             throw new RuntimeException(
                 "Prévisions {$exercice->annee} non portées — " . count($obstacles)
                 . " obstacle(s) nommé(s), aucune ligne écrite :\n  • " . implode("\n  • ", $obstacles)

@@ -166,6 +166,25 @@ class PrevisionRecette extends Model
     }
 
     /**
+     * L'exercice budgétaire de la prévision.
+     *
+     * `exercice` est aussi le nom d'une COLONNE qui porte l'année (2026) : `$this->exercice` rend
+     * toujours l'entier, jamais le modèle, parce qu'Eloquent sert les attributs avant les relations.
+     * Les verrous de l'exercice étaient donc invisibles — et `Exercice::find(2026)` retombait sur un
+     * identifiant d'un autre espace. `exerciceBudgetaire()` est la seule lecture qui fonctionne.
+     */
+    protected function exerciceLie(): ?Exercice
+    {
+        if (! $this->relationLoaded('exerciceBudgetaire')) {
+            $this->load('exerciceBudgetaire');
+        }
+
+        $exercice = $this->getRelation('exerciceBudgetaire');
+
+        return $exercice instanceof Exercice ? $exercice : null;
+    }
+
+    /**
      * Est modifiable
      * Combine la logique de la prévision (statut) et de l'exercice
      */
@@ -173,39 +192,14 @@ class PrevisionRecette extends Model
     {
         // D'abord vérifier le statut de la prévision
         // adopte = lecture seule — modifications via collectif budgetaire uniquement
-        $modifiableParStatut = $this->statut === 'elaboration';
-
-        if (!$modifiableParStatut) {
+        if ($this->statut !== 'elaboration') {
             return false;
         }
 
-        // Ensuite vérifier l'exercice (utilise la logique du trait)
-        // Charger la relation si pas déjà chargée
-        if (!$this->relationLoaded('exercice')) {
-            $this->load('exercice');
-        }
+        $exercice = $this->exerciceLie();
 
-        $exercice = $this->exercice;
-
-        // Si pas d'exercice lié = modifiable
-        if (!$exercice) {
-            return true;
-        }
-
-        // Si c'est un int (ID), récupérer l'objet
-        if (is_int($exercice)) {
-            $exercice = \App\Models\Exercice::find($exercice);
-            if (!$exercice) {
-                return true;
-            }
-        }
-
-        // Vérifier que c'est bien un objet Exercice
-        if (!$exercice instanceof \App\Models\Exercice) {
-            return true;
-        }
-
-        return $exercice->estModifiable();
+        // Pas d'exercice lié = rien ne verrouille la saisie
+        return ! $exercice || $exercice->estModifiable();
     }
 
     /**
@@ -219,32 +213,10 @@ class PrevisionRecette extends Model
             return true;
         }
 
-        // Charger la relation si pas déjà chargée
-        if (!$this->relationLoaded('exercice')) {
-            $this->load('exercice');
-        }
-
-        $exercice = $this->exercice;
+        $exercice = $this->exerciceLie();
 
         // Si pas d'exercice lié = pas en lecture seule
-        if (!$exercice) {
-            return false;
-        }
-
-        // Si c'est un int (ID), récupérer l'objet
-        if (is_int($exercice)) {
-            $exercice = \App\Models\Exercice::find($exercice);
-            if (!$exercice) {
-                return false;
-            }
-        }
-
-        // Vérifier que c'est bien un objet Exercice
-        if (!$exercice instanceof \App\Models\Exercice) {
-            return false;
-        }
-
-        return $exercice->estLectureSeule();
+        return $exercice ? $exercice->estLectureSeule() : false;
     }
 
     // ====================================

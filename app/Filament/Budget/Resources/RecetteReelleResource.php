@@ -787,6 +787,10 @@ class RecetteReelleResource extends Resource
             $pages['suivi'] = Pages\SuiviRecettes::route('/suivi');
         }
 
+        if (class_exists(Pages\SaisieRecettesAc::class)) {
+            $pages['saisie-ac'] = Pages\SaisieRecettesAc::route('/saisie-ac');
+        }
+
         return $pages;
     }
 }

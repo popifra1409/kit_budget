@@ -81,6 +81,12 @@ class SuiviRecettes extends Page
         $ligneIds = $lignesRaw->pluck('id')->toArray();
 
         // ✅ Charger toutes les mensuelles en une seule requête
+        //    La colonne du registre AC vient de la migration 2026_12_04_000001 : un parc qui ne l'a
+        //    pas encore jouée doit rendre son tableau, pas une exception de colonne inconnue.
+        $percuAc = \Illuminate\Support\Facades\Schema::hasColumn('previsions_recettes_mensuelles', 'montant_percu_ac')
+            ? 'CAST(montant_percu_ac AS FLOAT) as montant_percu_ac'
+            : '0 as montant_percu_ac';
+
         $mensuelles = DB::table('previsions_recettes_mensuelles')
             ->whereIn('ligne_prevision_recette_id', $ligneIds)
             ->whereNull('deleted_at')
@@ -88,12 +94,13 @@ class SuiviRecettes extends Page
                 'ligne_prevision_recette_id',
                 'mois',
                 DB::raw('CAST(montant_prevu AS FLOAT) as montant_prevu'),
-                DB::raw('CAST(montant_recouvre AS FLOAT) as montant_recouvre')
+                DB::raw('CAST(montant_recouvre AS FLOAT) as montant_recouvre'),
+                DB::raw($percuAc)
             )
             ->get()
             ->groupBy('ligne_prevision_recette_id');
 
-        // ✅ Recettes CONSTATÉES non encaissées (futur RAR) et nombre de recettes, par ligne
+        // ✅ Recettes CONSTATÉES non encaissées (futur RAR), ATTENDUES et nombre de recettes, par ligne
         $parLigne = DB::table('recettes_reelles as r')
             ->join('previsions_recettes_mensuelles as m', 'm.id', '=', 'r.prevision_recette_mensuelle_id')
             ->whereIn('m.ligne_prevision_recette_id', $ligneIds)
@@ -103,6 +110,8 @@ class SuiviRecettes extends Page
                 'm.ligne_prevision_recette_id as ligne_id',
                 // ✅ RAR = Σ (recette attendue − recette encaissée), calculé
                 DB::raw('SUM(' . \App\Models\RecetteReelle::sqlResteARecouvrer('r') . ') as constate'),
+                // ✅ Assiette du GAB : « recettes attendues » = le montant attendu de la recette réelle.
+                DB::raw('SUM(CAST(COALESCE(r.montant_constate, r.montant) AS FLOAT)) as attendu'),
                 DB::raw('COUNT(*) as nb_recettes')
             )
             ->get()
@@ -155,19 +164,23 @@ class SuiviRecettes extends Page
 
             $cumulPrevu    = 0;
             $cumulRecouvre = 0;
+            $cumulPercuAc  = 0;
 
             for ($m = 1; $m <= 12; $m++) {
                 $mensuelle = $mensuellesLigne->get($m);
                 $prevu     = $mensuelle ? (float) $mensuelle->montant_prevu    : 0;
                 $recouvre  = $mensuelle ? (float) $mensuelle->montant_recouvre : 0;
+                $percuAc   = $mensuelle ? (float) $mensuelle->montant_percu_ac : 0;
                 $taux      = $prevu > 0 ? round(($recouvre / $prevu) * 100, 1) : null;
 
                 $cumulPrevu    += $prevu;
                 $cumulRecouvre += $recouvre;
+                $cumulPercuAc  += $percuAc;
 
                 $row['mois'][$m] = [
                     'prevu'          => $prevu,
                     'recouvre'       => $recouvre,
+                    'percu_ac'       => $percuAc,
                     'taux'           => $taux,
                     'cumul_prevu'    => $cumulPrevu,
                     'cumul_recouvre' => $cumulRecouvre,
@@ -183,6 +196,14 @@ class SuiviRecettes extends Page
             $row['ecart']          = $cumulRecouvre - $cumulPrevu;
             $row['taux_global']    = $cumulPrevu > 0
                 ? round(($cumulRecouvre / $cumulPrevu) * 100, 1) : 0;
+
+            //  GAB = recettes ATTENDUES (le montant attendu de la recette réelle, ce que la caisse
+            //  principale est censée percevoir puis reverser) − recettes réellement perçues par l'AC.
+            //  Ce n'est pas le RAR : celui-ci compare attendu et encaissé dans le logiciel, le GAB
+            //  compare le même attendu à la perception de l'Agent Comptable.
+            $row['attendu']   = (float) ($parLigne->get($ligne->id)->attendu ?? 0);
+            $row['percu_ac']  = $cumulPercuAc;
+            $row['gab']       = $row['attendu'] - $row['percu_ac'];
 
             // 12 mois ET leur somme égale le montant rectifié de la ligne : sinon la
             // ligne a été créée après l'adoption et le tableau la montre à zéro.
@@ -227,6 +248,9 @@ class SuiviRecettes extends Page
             'totalEcart'    => $totalEcart,
             'tauxGlobal'    => $tauxGlobal,
             'totalConstate' => collect($data)->sum('constate'),   // ✅ futur RAR
+            'totalAttendu'  => collect($data)->sum('attendu'),
+            'totalPercuAc'  => collect($data)->sum('percu_ac'),
+            'totalGab'      => collect($data)->sum('gab'),
             'peutRetirer'   => $this->peutRetirerDesLignes(),
             'peutModifier'  => $this->peutModifierLaPrevision(),
             'etat'          => $this->etatDesMois($data),
@@ -809,6 +833,16 @@ class SuiviRecettes extends Page
                 ->color('success')
                 ->outlined()
                 ->url(fn() => RecetteReelleResource::getUrl('create')),
+
+            // Le GAB de ce tableau se lit avec le registre de l'AC sous les yeux : le lien part de
+            // la ligne qu'il doit venir justifier.
+            Action::make('registre_ac')
+                ->label('Registre des recettes de l\'AC')
+                ->icon('heroicon-o-pencil-square')
+                ->color('gray')
+                ->outlined()
+                ->tooltip('Inscrire, mois par mois, ce que l\'Agent Comptable a réellement perçu')
+                ->url(fn() => SaisieRecettesAc::getUrl()),
         ];
     }
 }

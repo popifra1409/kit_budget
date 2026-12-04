@@ -455,7 +455,7 @@
                                         </th>
                                     @endforeach
 
-                                    <th colspan="2">Cumul</th>
+                                    <th colspan="4">Cumul</th>
                                     <th rowspan="2" style="text-align:right;">Écart</th>
                                     <th rowspan="2" style="text-align:right;" title="Créances constatées non encaissées">Constaté<br>non encaissé</th>
                                     @if($peutRetirer || $peutModifier)
@@ -478,6 +478,8 @@
                                     @endforeach
                                     <th class="th-prevu">Prévu</th>
                                     <th class="th-reel">Réel</th>
+                                    <th class="th-reel" title="Recettes réellement perçues par l'Agent Comptable (registre AC)">Perçu<br>AC</th>
+                                    <th class="th-taux" title="GAB = recettes attendues − recettes perçues par l'Agent Comptable">GAB</th>
                                 </tr>
                             </thead>
 
@@ -525,6 +527,14 @@
         <td class="td-num td-reel" style="font-weight:700;"
             wire:key="cumul-{{ $row['id'] }}-{{ $lastRefresh }}">
             {{ number_format($row['cumul_recouvre'], 0, ',', ' ') }}
+        </td>
+        <td class="td-num td-reel" wire:key="percuac-{{ $row['id'] }}-{{ $lastRefresh }}">
+            {{ $row['percu_ac'] > 0 ? number_format($row['percu_ac'], 0, ',', ' ') : '—' }}
+        </td>
+        <td class="td-num" style="font-weight:600; color:{{ $row['gab'] > 0 ? '#991b1b' : ($row['gab'] < 0 ? '#b45309' : '#166534') }};"
+            title="{{ $row['percu_ac'] > 0 ? 'Attendu ' . number_format($row['attendu'], 0, ',', ' ') . ' F − perçu AC ' . number_format($row['percu_ac'], 0, ',', ' ') . ' F' : 'Aucune perception de l\'AC enregistrée sur cette imputation' }}"
+            wire:key="gab-{{ $row['id'] }}-{{ $lastRefresh }}">
+            {{ $row['percu_ac'] > 0 || $row['attendu'] > 0 ? number_format($row['gab'], 0, ',', ' ') : '—' }}
         </td>
         <td class="td-num" style="font-weight:600; color:{{ $row['ecart'] >= 0 ? '#166534' : '#991b1b' }};">
             {{ $row['ecart'] >= 0 ? '+' : '' }}{{ number_format($row['ecart'], 0, ',', ' ') }}
@@ -597,6 +607,10 @@
 
                                     <td class="td-num td-prevu">{{ number_format($totalPrevu, 0, ',', ' ') }}</td>
                                     <td class="td-num td-reel">{{ number_format($totalRecouvre, 0, ',', ' ') }}</td>
+                                    <td class="td-num td-reel">{{ number_format($totalPercuAc, 0, ',', ' ') }}</td>
+                                    <td class="td-num" style="font-weight:700; color:{{ $totalGab > 0 ? '#991b1b' : '#166534' }}">
+                                        {{ number_format($totalGab, 0, ',', ' ') }}
+                                    </td>
                                     <td class="td-num" style="color:{{ $totalEcart >= 0 ? '#166534' : '#991b1b' }};">
                                         {{ $totalEcart >= 0 ? '+' : '' }}{{ number_format($totalEcart, 0, ',', ' ') }}
                                     </td>
@@ -624,7 +638,7 @@
                                                         @endif
                                         </td            >
                                     @endforeach
-                                    <td colspan="2" style="text-align:center;">
+                                    <td colspan="4" style="text-align:center;">
                                         @php $tc2 = $tauxGlobal >= 90 ? 'taux-ok' : ($tauxGlobal >= 70 ? 'taux-warn' : 'taux-bad'); @endphp
                                         <span class="taux-badge {{ $tc2 }}" style="font-size:.76rem;">{{ $tauxGlobal }}%</span>
                                     </td>
@@ -651,6 +665,10 @@
             </span>
             <span>
                 <span class="taux-badge taux-bad" style="font-size:.65rem;">&lt;70%</span> Action requise
+            </span>
+            <span>
+                <b>GAB</b> = recettes attendues − recettes réellement perçues par l'Agent Comptable.
+                Un « — » sous <i>Perçu AC</i> = aucune perception enregistrée sur l'imputation.
             </span>
             <span style="margin-left:auto;">
         ● = Mois en cours — Les montants sont en FCFA
