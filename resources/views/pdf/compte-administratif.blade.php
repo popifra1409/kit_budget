@@ -4,7 +4,7 @@
     $f = fn ($v) => number_format((float) $v, 0, ',', ' ');
     // « Les colonnes dont les informations sont manquantes restent vides » : null ne se rend ni 0 ni —.
     $v = fn ($x) => $x === null ? '' : number_format((float) $x, 0, ',', ' ');
-    $p = fn ($v2) => $v2 === null ? '0 %' : number_format((float) $v2, 1, ',', ' ') . ' %';
+    $p = fn ($v2) => $v2 === null ? '' : number_format((float) $v2, 1, ',', ' ') . ' %';
     $b = 'border:1px solid #666;padding:2px 3px;';
     $R = $recettes; $D = $depenses; $res = $resultat; $A = $annexe11;
     $annee = $exercice->annee;
