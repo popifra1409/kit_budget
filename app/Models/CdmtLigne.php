@@ -31,10 +31,13 @@ class CdmtLigne extends Model
         'n_cp',
         'n_plus_1_ae',
         'n_plus_1_cp',
+        'n_plus_1_mn',
         'n_plus_2_ae',
         'n_plus_2_cp',
+        'n_plus_2_mn',
         'n_plus_3_ae',
         'n_plus_3_cp',
+        'n_plus_3_mn',
         'commentaire',
     ];
 
@@ -45,10 +48,13 @@ class CdmtLigne extends Model
         'est_investissement' => 'boolean',
         'n_plus_1_ae' => 'decimal:2',
         'n_plus_1_cp' => 'decimal:2',
+        'n_plus_1_mn' => 'decimal:2',
         'n_plus_2_ae' => 'decimal:2',
         'n_plus_2_cp' => 'decimal:2',
+        'n_plus_2_mn' => 'decimal:2',
         'n_plus_3_ae' => 'decimal:2',
         'n_plus_3_cp' => 'decimal:2',
+        'n_plus_3_mn' => 'decimal:2',
         'titre' => 'integer',
     ];
 

@@ -2,72 +2,71 @@
 
 namespace App\Http\Controllers;
 
-use App\Exports\CollectifBudgetaireExport;
+use App\Exports\TableauProgrammationExport;
 use App\Models\ParametresStructure;
-use App\Services\BudgetProgrammeGabaritService;
-use App\Services\BudgetProgrammeService;
+use App\Services\Programmation\EtatProgrammationService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
 
+/**
+ * Les deux exports du tableau de programmation (#135 étape 7) : ils rendent le même état que l'écran
+ * `/programmation/budget-programme` — un bloc par sous-programme, au gabarit du classeur soumis — parce
+ * qu'ils partent du même payload, `EtatProgrammationService::rendus()`.
+ *
+ * L'ancien état triennal N-2 → N+2 par groupe de nomenclature (feuille DÉPENSES + feuille RECETTES) est
+ * remplacé : les recettes n'ont pas de sous-programme et gardent leurs propres états.
+ */
 class BudgetProgrammeExportController extends Controller
 {
-    public function __construct(private BudgetProgrammeService $service) {}
+    public function __construct(private EtatProgrammationService $service) {}
 
     /**
-     * Export Excel — Budget Programme Triennal, au gabarit du classeur soumis
-     * (feuille RECETTES puis feuille DÉPENSES, comme l'état de collectif budgétaire).
+     * Export Excel — une feuille par sous-programme, dans les vingt colonnes du fichier.
      */
     public function exportExcel(Request $request)
     {
         abort_unless(auth()->user()?->can('exporter_budget_programme'), 403);
 
-        $donnees = $this->donnees($request);
-        $annee   = $donnees['annee_reference'];
+        $etat = $this->etat($request);
 
         return Excel::download(
-            new CollectifBudgetaireExport($donnees, $this->structure()?->sigle ?? 'CHUY'),
-            "Budget_Programme_{$annee}_" . now()->format('Ymd_His') . '.xlsx'
+            new TableauProgrammationExport($etat),
+            "Budget_Programme_{$etat['annee']}_" . now()->format('Ymd_His') . '.xlsx'
         );
     }
 
     /**
-     * Export PDF — mêmes tableaux, mêmes cases que l'Excel.
+     * Export PDF — mêmes blocs, mêmes cases, une page par sous-programme en A3 paysage.
      */
     public function exportPdf(Request $request)
     {
         abort_unless(auth()->user()?->can('exporter_budget_programme'), 403);
 
-        $donnees   = $this->donnees($request);
-        $annee     = $donnees['annee_reference'];
+        $etat = $this->etat($request);
 
-        $pdf = Pdf::loadView('pdf.budget-programme-gabarit', [
-            'donnees'   => $donnees,
+        $pdf = Pdf::loadView('pdf.tableau-programmation', [
+            'etat'      => $etat,
             'structure' => $this->structure(),
-        ])->setPaper('a4', 'landscape');
+        ])->setPaper('a3', 'landscape');
 
-        return $pdf->download("Budget_Programme_{$annee}_" . now()->format('Ymd_His') . '.pdf');
+        return $pdf->download("Budget_Programme_{$etat['annee']}_" . now()->format('Ymd_His') . '.pdf');
     }
 
     /**
-     * Preview JSON — données pour l'interface
+     * Preview JSON — les données de l'état, telles que les deux exports les lisent.
      */
     public function preview(Request $request)
     {
-        $annee    = (int) $request->get('annee', now()->year);
-        $donnees  = $this->service->collecterDonnees($annee);
-
-        return response()->json($donnees);
+        return response()->json($this->etat($request));
     }
 
     /**
      * L'année demandée par l'écran (« changer l'année ») ; à défaut celle de l'exercice actif.
      */
-    private function donnees(Request $request): array
+    private function etat(Request $request): array
     {
-        $annee = $request->integer('annee') ?: BudgetProgrammeGabaritService::anneeReference();
-
-        return (new BudgetProgrammeGabaritService())->construire($annee);
+        return $this->service->rendus($request->integer('annee') ?: null);
     }
 
     private function structure(): ?ParametresStructure

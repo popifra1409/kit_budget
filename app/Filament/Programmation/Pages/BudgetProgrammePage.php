@@ -1,31 +1,40 @@
 <?php
 
-namespace App\Filament\Budget\Pages;
+namespace App\Filament\Programmation\Pages;
 
 use App\Models\Exercice;
-use App\Models\NomenclatureBudgetaire;
 use App\Models\PrevisionBudgetProgramme;
 use App\Services\Budget\ControlePlafondCbmt;
-use App\Services\BudgetProgrammeService;
+use App\Services\Programmation\CdmtProgrammationService;
+use App\Services\Programmation\EtatProgrammationService;
 use Filament\Actions\Action;
 use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Forms\Concerns\InteractsWithForms;
-use Filament\Tables;
 
+/**
+ * L'état du tableau de programmation, rendu **comme le classeur soumis** (#135 décision ②) : un bloc
+ * par sous-programme — titre, objectif, arbre action → activité → tâche, sous-totaux de chaque niveau,
+ * total du sous-programme — et les colonnes du classeur dans son ordre.
+ *
+ * La source est le CDMT de l'année N (`CdmtProgrammationService::construire()`, lecture seule) : c'est
+ * la seule surface du SIGB qui rattache un montant à un sous-programme. Les blocs viennent d'
+ * `EtatProgrammationService`, le seul endroit qui les construit : c'est aussi ce que téléchargent les deux
+ * routes `/budget-programme/export/*`, donc l'écran et les exports ne peuvent plus diverger.
+ */
 class BudgetProgrammePage extends Page
 {
     use InteractsWithForms;
 
     protected static ?string $navigationIcon  = 'heroicon-o-document-chart-bar';
     protected static ?string $navigationLabel = 'Budget Programme';
-    protected static ?string $navigationGroup = 'Budget & crédits';
-    protected static ?int    $navigationSort  = 4;
-    protected static string  $view = 'filament.pages.budget-programme';
+    protected static ?string $navigationGroup = 'Cadrage Pluriannuel (CBMT/CDMT)';
+    protected static ?int    $navigationSort  = 2;
+    protected static string  $view = 'filament.programmation.pages.budget-programme';
 
     public int    $anneeRef;
-    public array  $donnees   = [];
+    public array  $etat = [];
 
     public function mount(): void
     {
@@ -36,8 +45,33 @@ class BudgetProgrammePage extends Page
 
     public function chargerDonnees(): void
     {
-        $service      = new BudgetProgrammeService();
-        $this->donnees = $service->collecterDonnees($this->anneeRef);
+        $this->etat = app(CdmtProgrammationService::class)->construire($this->anneeRef);
+    }
+
+    /**
+     * Les blocs de l'état, un par sous-programme, dans l'ordre du classeur — construits par le même service
+     * que les deux exports.
+     *
+     * @return list<array{code:string, titre:string, objectif:string, hors_bloque:bool, rangs:list<array>}>
+     */
+    public function blocs(): array
+    {
+        return EtatProgrammationService::blocs($this->etat);
+    }
+
+    protected function getViewData(): array
+    {
+        return [
+            'annee'          => (int) ($this->etat['annee'] ?? $this->anneeRef),
+            'years'          => EtatProgrammationService::years($this->etat),
+            'sens'           => CdmtProgrammationService::SENS,
+            'blocs'          => $this->blocs(),
+            'document'       => $this->etat['cdmt'] ?? null,
+            'cbmt'           => $this->etat['cbmt'] ?? null,
+            'totaux'         => $this->etat['totaux'] ?? CdmtProgrammationService::vides(),
+            'collectif'      => $this->etat['collectif'] ?? [],
+            'defauts'        => $this->etat['defauts'] ?? [],
+        ];
     }
 
     protected function getHeaderActions(): array
@@ -62,20 +96,6 @@ class BudgetProgrammePage extends Page
                     $this->anneeRef  = (int) $data['annee'];
                     $this->chargerDonnees();
                 }),
-
-            // ✅ Saisir les prévisions N+1 et N+2 — Dépenses
-            Action::make('saisir_previsions_depenses')
-                ->label('Saisir prévisions Dépenses')
-                ->icon('heroicon-o-pencil-square')
-                ->color('danger')
-                ->url(fn() => route('filament.budget.pages.saisie-previsions-budget-programme-page', ['annee' => $this->anneeRef, 'type' => 'depense'])),
-
-            // ✅ Saisir les prévisions N+1 et N+2 — Recettes
-            Action::make('saisir_previsions_recettes')
-                ->label('Saisir prévisions Recettes')
-                ->icon('heroicon-o-pencil-square')
-                ->color('success')
-                ->url(fn() => route('filament.budget.pages.saisie-previsions-budget-programme-page', ['annee' => $this->anneeRef, 'type' => 'recette'])),
 
             // ✅ Export Excel — état au gabarit du classeur soumis
             Action::make('export_excel')

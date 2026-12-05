@@ -245,7 +245,6 @@ return [
                             'cloturer_budget',
                             'activer_service',
                             'view_budget_programme',
-                            'saisir_previsions_budget_programme',
                             'exporter_budget_programme',
                             'supprimer_ligne_budgetaire_adoptee',
                         ],

@@ -89,9 +89,9 @@ class RolePermissionSeeder extends Seeder
             [
                 'access_module_portal',
                 'access_module_budget',
+                'access_module_programmation', // « Budget Programme » déplacé dans ce panel (#135)
                 'view_budget',
                 'view_budget_programme',
-                'saisir_previsions_budget_programme',
                 'exporter_budget_programme',
                 'gerer_collectif_budgetaire',
                 'view_collectif_budgetaire',
@@ -159,6 +159,7 @@ class RolePermissionSeeder extends Seeder
             [
                 'access_module_portal',
                 'access_module_budget',
+                'access_module_programmation', // « Budget Programme » déplacé dans ce panel (#135)
                 'view_any_recette_reelle',
                 'view_recette_reelle',
                 'create_recette_reelle',
@@ -211,7 +212,6 @@ class RolePermissionSeeder extends Seeder
 
                 // ── Budget Programme Triennal ──────────────
                 'view_budget_programme',
-                'saisir_previsions_budget_programme',
                 'exporter_budget_programme',
                 'gerer_collectif_budgetaire',
                 'valider_collectif_budgetaire',
@@ -259,6 +259,7 @@ class RolePermissionSeeder extends Seeder
                 'access_module_portal',
                 'access_module_budget',
                 'access_module_comptable',
+                'access_module_programmation', // « Budget Programme » déplacé dans ce panel (#135)
                 'view_any_recette_reelle',
                 'view_recette_reelle',
                 'create_recette_reelle',
@@ -387,7 +388,6 @@ class RolePermissionSeeder extends Seeder
 
                 // ── Budget Programme Triennal ──────────────
                 'view_budget_programme',
-                'saisir_previsions_budget_programme',
                 'exporter_budget_programme',
                 'gerer_collectif_budgetaire',
                 'valider_collectif_budgetaire',
@@ -1106,6 +1106,10 @@ class RolePermissionSeeder extends Seeder
                 'transmettre_cdmt_exercice',
                 'valider_cdmt_exercice',
                 'retourner_cdmt_exercice',
+
+                // Le tableau de programmation CDMT est l'écran « Budget Programme », passé dans ce
+                // module (#135) : son porteur naturel est le rôle qui pilote le CDMT.
+                'view_budget_programme',
 
                 // Lecture de la Planification pour construire le PPA/CDMT
                 'view_any_plan_strategique_ep',

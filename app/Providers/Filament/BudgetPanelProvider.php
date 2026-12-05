@@ -165,8 +165,8 @@ class BudgetPanelProvider extends PanelProvider
             ])
 
             ->pages([
-                \App\Filament\Budget\Pages\BudgetProgrammePage::class,
-                \App\Filament\Budget\Pages\SaisiePrevisionsBudgetProgrammePage::class,
+                // #135 : « Budget Programme » et sa saisie de prévisions sont passés dans le
+                // panel Programmation, groupe « Cadrage Pluriannuel (CBMT/CDMT) ».
                 \App\Filament\Pages\Dashboard::class,
                 \App\Filament\Budget\Pages\DashboardRegie::class,
             ])

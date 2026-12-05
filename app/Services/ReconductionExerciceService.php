@@ -506,8 +506,9 @@ class ReconductionExerciceService
      * collectifs ADOPTÉS — et non `budget_initial`. Le budget reconduit d'un exercice clos est son
      * collectif voté : mesuré sur kit_budget, les deux diffèrent de 2 241 134 964 F
      * (13 282 948 811 → 15 524 083 775) pour 157 lignes. Reprendre l'initial rouvrirait 2027 en
-     * dessous des crédits réellement votés — c'est déjà le défaut que le repli du rapport budget
-     * programme produit à l'affichage (`BudgetProgrammeService.php:170`).
+     * dessous des crédits réellement votés — c'est déjà le défaut que produisait l'affichage du rapport budget
+     * programme triennal (le repli sur `budget_initial` dans `BudgetProgrammeService::getPrevision()`, classe
+     * supprimée par #135⑦ avec l'état triennal).
      *
      * Les flux d'exécution (engage/ordonne/liquide/paye) ne passent pas : ils statuent sur la source.
      * Une ligne neuve voit `calculerMontants()` (crochet `saving` du modèle) poser
