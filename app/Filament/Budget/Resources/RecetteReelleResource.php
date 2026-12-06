@@ -749,7 +749,7 @@ class RecetteReelleResource extends Resource
                         ->addActionLabel('Ajouter une recette')
                         ->cloneable()
                         ->reorderable(false)
-                        ->itemLabel(fn(array $state) => filled($state['montant'] ?? null)
+                        ->itemLabel(fn(array $state) => filled($state['montant_constate'] ?? null)
                             ? $f($state['montant_constate']) . ' émission · ' . $f($state['montant'] ?? 0) . ' encaissé'
                             : 'Nouvelle recette')
                         ->live(),
