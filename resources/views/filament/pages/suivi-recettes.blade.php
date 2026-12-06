@@ -479,7 +479,7 @@
                                     <th class="th-prevu">Prévu</th>
                                     <th class="th-reel">Réel</th>
                                     <th class="th-reel" title="Recettes réellement perçues par l'Agent Comptable (registre AC)">Perçu<br>AC</th>
-                                    <th class="th-taux" title="GAB = recettes attendues − recettes perçues par l'Agent Comptable">GAB</th>
+                                    <th class="th-taux" title="GAB = émission − recettes perçues par l'Agent Comptable">GAB</th>
                                 </tr>
                             </thead>
 
@@ -532,7 +532,7 @@
             {{ $row['percu_ac'] > 0 ? number_format($row['percu_ac'], 0, ',', ' ') : '—' }}
         </td>
         <td class="td-num" style="font-weight:600; color:{{ $row['gab'] > 0 ? '#991b1b' : ($row['gab'] < 0 ? '#b45309' : '#166534') }};"
-            title="{{ $row['percu_ac'] > 0 ? 'Attendu ' . number_format($row['attendu'], 0, ',', ' ') . ' F − perçu AC ' . number_format($row['percu_ac'], 0, ',', ' ') . ' F' : 'Aucune perception de l\'AC enregistrée sur cette imputation' }}"
+            title="{{ $row['percu_ac'] > 0 ? 'Émission ' . number_format($row['attendu'], 0, ',', ' ') . ' F − perçu AC ' . number_format($row['percu_ac'], 0, ',', ' ') . ' F' : 'Aucune perception de l\'AC enregistrée sur cette imputation' }}"
             wire:key="gab-{{ $row['id'] }}-{{ $lastRefresh }}">
             {{ $row['percu_ac'] > 0 || $row['attendu'] > 0 ? number_format($row['gab'], 0, ',', ' ') : '—' }}
         </td>
@@ -667,7 +667,7 @@
                 <span class="taux-badge taux-bad" style="font-size:.65rem;">&lt;70%</span> Action requise
             </span>
             <span>
-                <b>GAB</b> = recettes attendues − recettes réellement perçues par l'Agent Comptable.
+                <b>GAB</b> = émission − recettes réellement perçues par l'Agent Comptable.
                 Un « — » sous <i>Perçu AC</i> = aucune perception enregistrée sur l'imputation.
             </span>
             <span style="margin-left:auto;">

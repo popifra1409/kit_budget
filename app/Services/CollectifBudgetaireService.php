@@ -6,22 +6,34 @@ use App\Models\CollectifBudgetaire;
 use App\Models\Engagement;
 use App\Models\LigneBudgetaire;
 use App\Models\LignePrevisionRecette;
+use App\Models\MouvementCollectif;
 use App\Models\NomenclatureBudgetaire;
 use App\Models\PrevisionRecette;
+use App\Models\VirementBudgetaire;
 use RuntimeException;
 
 /**
  * Données de l'état « collectif budgétaire », au gabarit du classeur soumis :
- * fenêtre N-3 … N+1 centrée sur l'année de l'exercice du collectif, nourrie par
- * les budgets (`lignes_budgetaires`) et les prévisions de recettes
- * (`lignes_previsions_recettes`) — jamais par `previsions_budget_programme`,
+ * fenêtre N-1 … N+1 par défaut (le classeur ne garde qu'une année passée côté dépenses,
+ * deux côté recettes), nourrie par les budgets (`lignes_budgetaires`) et les prévisions
+ * de recettes (`lignes_previsions_recettes`) — jamais par `previsions_budget_programme`,
  * l'écran de saisie des prévisions du budget programme.
+ *
+ * La feuille des dépenses découpe son année courante comme le classeur : prévision initiale,
+ * virements subis et reçus, prévision définitive. La feuille des recettes rend directement sa
+ * prévision définitive, sans bloc de virements.
  *
  * La trame elle-même est partagée avec l'état du budget programme (`EtatBudgetaireGabarit`) :
  * ici ne vivent que le collectif, sa fenêtre et l'origine de ses montants.
  */
 class CollectifBudgetaireService extends EtatBudgetaireGabarit
 {
+    /**
+     * L'année où la feuille des DÉPENSES commence : la fenêtre, elle, descend jusqu'à N-2
+     * pour que les recettes gardent leurs deux années passées du classeur.
+     */
+    private int $departCourant = 0;
+
     public function construire(CollectifBudgetaire|int $collectif, ?int $anneeDepart = null): array
     {
         $collectif = $collectif instanceof CollectifBudgetaire
@@ -36,18 +48,21 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
         }
 
         $n = (int) $exercice->annee;
-        // Sans choix, l'état rend exactement la fenêtre qu'il a toujours rendue (N-3 … N+1), y compris
-        // son cran 2023 : la porte du départ n'est pas une façon de changer l'état par défaut.
-        $depart = $anneeDepart ?? $n - 3;
+        // Sans choix, l'état rend exactement la fenêtre du classeur soumis : une année passée côté
+        // dépenses (2025 pour un collectif 2026), deux côté recettes — le bloc de virements ayant
+        // mangé deux colonnes, la fenêtre ne peut pas rester large de cinq ans.
+        $depart = $anneeDepart ?? $n - 1;
         if ($anneeDepart !== null) {
             $this->verifierDepart($collectif, $depart);
         }
+        $this->departCourant = $depart;
 
         // Le départ COUPE les crans du passé, il ne fait pas glisser l'avenir : le bord droit reste
-        // N+1, l'année courante reste celle du collectif. Un collectif 2026 qui démarre en 2024 rend
-        // donc 2024 · 2025 · 2026 · 2027 — quatre colonnes au lieu de cinq, pas cinq colonnes décalées.
+        // N+1, l'année courante reste celle du collectif. La fenêtre descend cependant jusqu'à N-2,
+        // que la feuille des recettes rend toujours — le départ ne regarde que les dépenses.
         $crans = ['n_3' => $n - 3, 'n_2' => $n - 2, 'n_1' => $n - 1, 'n' => $n, 'n1' => $n + 1];
-        $annees = array_filter($crans, fn (int $annee): bool => $annee >= $depart);
+        $borne = $depart > $n - 1 ? $depart : min($depart, $n - 2);
+        $annees = array_filter($crans, fn (int $annee): bool => $annee >= $borne);
         $exercices = $this->exercices($annees);
         $couvertes = $this->couvertes($annees, $exercices);
         $bpEnCours = ($n - 1) . '-' . ($n + 1);
@@ -69,8 +84,12 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             ],
             'annees'        => $annees,
             'depart'        => $depart,
+            'borne'         => $borne,
             'bornes'        => [array_values($annees)[0], $crans['n1']],
-            'coupe'         => $depart !== $crans['n_3'],
+            // Un état rendu hors du défaut du classeur doit se reconnaître à son nom : deux fenêtres
+            // differentes ne peuvent pas sortir sous le même fichier, et la profondeur du passé des
+            // dépenses ne se lit pas dans la borne gauche quand elle descend à N-2 pour les recettes.
+            'coupe'         => $depart !== $n - 1 || $borne !== $n - 2,
             'annees_couvertes' => $couvertes,
             'bp_anterieure' => ($n - 3) . '-' . ($n - 1),
             'bp_en_cours'   => $bpEnCours,
@@ -87,10 +106,12 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
 
     /**
      * Les années de départ que l'état accepte pour ce collectif. Le bord droit de la fenêtre ne bouge
-     * pas (N+1) : choisir un départ coupe une, deux ou trois colonnes du passé.
+     * pas (N+1) : le départ choisit jusqu'où la feuille des dépenses remonte dans son passé.
+     * Par défaut elle s'arrête à N-1, comme le classeur soumis ; choisir N-3 ou N-2 lui rend une ou
+     * deux colonnes de plus, choisir N ou N+1 les lui retire.
      *
-     * Le cran gauche est celui de la fenêtre complète du classeur (N-3), pas une année de calendrier.
-     * Mesuré sur kit_budget le 03/12 : l'exercice 2023 porte 107 lignes de dépenses,
+     * Le cran gauche est celui de la fenêtre la plus large que l'état sait rendre (N-3), pas une année
+     * de calendrier. Mesuré sur kit_budget le 03/12 : l'exercice 2023 porte 107 lignes de dépenses,
      * 9 042 947 784 F de prévisions et 79 réalisations saisies pour 6 058 323 691 F. Ce sont ses
      * RECETTES qui sont vides (aucune prévision rattachée à l'exercice) — la note de l'état le dit,
      * et ce n'est pas une raison de priver la feuille de dépenses de son année la plus ancienne.
@@ -136,14 +157,18 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
     }
 
     /**
-     * Le plan de colonnes de la feuille : [genre, années portées, libellé d'en-tête].
+     * Le plan de colonnes de la feuille : [genre, années portées, libellé d'en-tête], le quatrième
+     * slot donnant l'assiette du taux.
      *
-     * Reproduit le classeur soumis, où les deux feuilles n'ont pas la même fenêtre :
-     * 3 années passées pour les dépenses avec un seul taux (celui de la dernière),
-     * 2 années passées pour les recettes avec un taux par année. L'année en cours porte
-     * le même couple que les années passées — prévision, réalisation à ce jour, taux —
-     * puisque c'est justement celle que le collectif vient rééquilibrer. Une réalisation
-     * n'est jamais demandée pour les années à venir.
+     * Reproduit le classeur soumis, feuille par feuille :
+     * — dépenses : une année passée (le modal peut la faire remonter à trois), puis l'année du
+     *   collectif découpée en prévision initiale, virements subis, virements reçus, prévision
+     *   définitive, réalisation, taux, puis la prévision N+1. Aucun total : le classeur n'en porte pas.
+     * — recettes : deux années passées, chacune avec son taux, puis la prévision définitive de
+     *   l'année du collectif, sa réalisation, son taux, la prévision N+1 et le total des deux.
+     *
+     * Le taux se lit sur le montant en vigueur, jamais sur l'initiale : mesuré sur son fichier,
+     * l'article 601300 affiche 85,53 % = 207 481 649 / 242 591 000, et non / 50 000 000.
      */
     protected function colonnes(string $type, array $annees): array
     {
@@ -152,39 +177,49 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             ['libelle', null, 'Rubrique'],
         ];
 
-        // Le départ a pu couper un ou plusieurs crans du passé : le plan ne rend que ceux qui restent,
-        // et le taux des dépenses continue de s'accrocher à la dernière année passée présente.
+        // La feuille des recettes rend les deux années passées de sa trame ; celle des dépenses
+        // s'arrête au départ choisi, que la fenêtre laisse plus large qu'elle.
         $crans = $type === 'depense' ? ['n_3', 'n_2', 'n_1'] : ['n_2', 'n_1'];
         $passnees = array_values(array_map(
             fn (string $cran): int => $annees[$cran],
-            array_values(array_intersect($crans, array_keys($annees)))
+            array_values(array_filter(
+                array_intersect($crans, array_keys($annees)),
+                fn (string $cran): bool => $type === 'recette' || $annees[$cran] >= $this->departCourant
+            ))
         ));
 
+        // Les années closes n'ont plus de budget initial à montrer : leur colonne « Prévisions » rend
+        // le montant en vigueur, comme la colonne « définitives » de l'année du collectif.
+        $cloture = $type === 'depense' ? 'definitif' : 'prev';
+
         foreach ($passnees as $i => $annee) {
-            $colonnes[] = ['prev', [$annee], 'Prévisions ' . $annee];
+            $colonnes[] = [$cloture, [$annee], 'Prévisions ' . $annee];
             $colonnes[] = ['real', [$annee], 'Réalisations ' . $annee];
             if ($type === 'recette' || $i === count($passnees) - 1) {
-                $colonnes[] = ['taux', $annee, '%'];
+                $colonnes[] = ['taux', $annee, '%', $cloture];
             }
         }
 
         if (isset($annees['n'])) {
             $colonnes[] = ['prev', [$annees['n']], 'Prévisions ' . $annees['n']];
-            $colonnes[] = ['real', [$annees['n']], 'Réalisations ' . $annees['n']];
-            $colonnes[] = ['taux', $annees['n'], '%'];
-        }
-        $colonnes[] = ['prev', [$annees['n1']], 'Prévisions ' . $annees['n1']];
 
-        if (isset($annees['n'])) {
+            if ($type === 'depense') {
+                // Le bloc que le collectif vient écrire : ce que la loi de finances prévoyait, ce que
+                // les virements lui ont retiré puis ajouté, et le crédit qui en résulte.
+                $colonnes[] = ['vir_moins', [$annees['n']], 'Virement (-)'];
+                $colonnes[] = ['vir_plus', [$annees['n']], 'Virement (+)'];
+                $colonnes[] = ['definitif', [$annees['n']], 'Prévisions définitives ' . $annees['n']];
+            }
+
+            $colonnes[] = ['real', [$annees['n']], 'Réalisations ' . $annees['n']];
+            $colonnes[] = ['taux', $annees['n'], '%', $cloture];
+        }
+
+        $colonnes[] = [$cloture, [$annees['n1']], 'Prévisions ' . $annees['n1']];
+
+        if ($type === 'recette' && isset($annees['n'])) {
             $colonnes[] = ['total', [$annees['n'], $annees['n1']],
                 'TOTAL ' . $annees['n'] . '-' . $annees['n1']];
-        }
-
-        // Le troisième total des dépenses couvre N-1 … N+1 : inutile dès que le départ a mangé N-1,
-        // il répéterait exactement l'assiette du total précédent.
-        if ($type === 'depense' && isset($annees['n_1'], $annees['n'])) {
-            $colonnes[] = ['total', [$annees['n_1'], $annees['n'], $annees['n1']],
-                'TOTAL ' . $annees['n_1'] . '-' . $annees['n'] . '-' . $annees['n1']];
         }
 
         return $colonnes;
@@ -200,10 +235,10 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
     }
 
     /**
-     * Prévision et réalisation d'un exercice, agrégées PAR CODE : deux lignes de
-     * nomenclature portant le même code ne peuvent pas diviser le montant de l'état.
+     * Prévision, virements, définitif et réalisation d'un exercice, agrégés PAR CODE : deux lignes
+     * de nomenclature portant le même code ne peuvent pas diviser le montant de l'état.
      *
-     * @return array<string, array{prev: float, real: float}>
+     * @return array<string, array<string, float>>
      */
     private function parCode(string $type, int $exerciceId): array
     {
@@ -232,26 +267,26 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             if ($code === '') {
                 continue;
             }
-            if (! isset($parCode[$code])) {
-                $parCode[$code] = ['prev' => 0.0, 'real' => 0.0];
+            $parCode[$code] ??= $this->colonnesZero();
+            foreach ($parCode[$code] as $cle => $somme) {
+                $parCode[$code][$cle] = $somme + (float) ($montants[$cle] ?? 0);
             }
-            $parCode[$code]['prev'] += $montants['prev'];
-            $parCode[$code]['real'] += $montants['real'];
         }
 
         return $parCode;
     }
 
     /**
-     * Dépenses d'un exercice : la prévision vient de la ligne budgétaire, la réalisation de la
-     * ligne AUSSI quand elle la porte (colonnes 2023-2025 transcrites du classeur, où le SIGB
-     * n'a jamais connu d'engagement), et des engagements définitifs sinon.
+     * Dépenses d'un exercice : la prévision initiale et la prévision définitive viennent de la ligne
+     * budgétaire, les virements de ce qui a fait passer l'une à l'autre, la réalisation de la ligne
+     * AUSSI quand elle la porte (colonnes 2023-2025 transcrites du classeur, où le SIGB n'a jamais
+     * connu d'engagement), et des engagements définitifs sinon.
      *
      * Le secours est décidé PAR NOMENCLATURE et non par exercice : une ligne 2026 portant une
      * réalisation saisie n'irait pas s'additionner à ses propres engagements, ce qui compterait
      * deux fois la même exécution.
      *
-     * @return array<int, array{prev: float, real: float}>
+     * @return array<int, array<string, float>>
      */
     private function montantsDepense(int $exerciceId): array
     {
@@ -262,7 +297,8 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
         $lignes = LigneBudgetaire::query()
             ->whereHas('budget', fn($q) => $q->sansExercice()->where('exercice_id', $exerciceId))
             ->selectRaw('nomenclature_id, '
-                . 'coalesce(sum(coalesce(budget_rectifie, budget_initial, 0)), 0) as prev, '
+                . 'coalesce(sum(coalesce(budget_initial, 0)), 0) as initial, '
+                . 'coalesce(sum(coalesce(budget_rectifie, budget_initial, 0)), 0) as rectifie, '
                 . 'coalesce(sum(realisation), 0) as saisie, '
                 . 'count(realisation) as nb_saisies')
             ->groupBy('nomenclature_id')
@@ -272,7 +308,11 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
         $portees = [];
         foreach ($lignes as $ligne) {
             $id = (int) $ligne->nomenclature_id;
-            $parId[$id] = ['prev' => (float) $ligne->prev, 'real' => 0.0];
+            $parId[$id] = [
+                'prev' => (float) $ligne->initial,
+                'definitif' => (float) $ligne->rectifie,
+                'real' => 0.0,
+            ];
 
             if ((int) $ligne->nb_saisies > 0) {
                 $parId[$id]['real'] = (float) $ligne->saisie;
@@ -294,9 +334,87 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             if (isset($portees[$id])) {
                 continue;
             }
-            $parId[$id] ??= ['prev' => 0.0, 'real' => 0.0];
+            $parId[$id] ??= $this->colonnesZero();
             $parId[$id]['real'] += (float) $montant;
         }
+
+        foreach ($this->virementsParNomenclature($exerciceId) as $id => $virement) {
+            $parId[$id] ??= $this->colonnesZero();
+            $parId[$id]['vir_moins'] = $virement['moins'];
+            $parId[$id]['vir_plus'] = $virement['plus'];
+        }
+
+        return $parId;
+    }
+
+    /**
+     * Ce qui a fait passer le budget initial au budget définitif, agrégé par nomenclature :
+     * les virements exécutés — la ligne source perd, la destination gagne — et les mouvements des
+     * collectifs adoptés, au signe près, y compris sur les lignes que le collectif a créées (dont
+     * le budget initial est resté à zéro, et que seule la colonne « Virement (+) » sait montrer).
+     *
+     * La règle est celle de `LigneBudgetaire::getBudgetRectifieReel()`, agrégée par ligne plutôt que
+     * ligne par ligne : l'état affiche un montant par code de nomenclature. Un mouvement de type
+     * « virement » n'est jamais repris ici, il est déjà devenu un `VirementBudgetaire` exécuté.
+     *
+     * @return array<int, array{moins: float, plus: float}>
+     */
+    private function virementsParNomenclature(int $exerciceId): array
+    {
+        $nomenclatures = LigneBudgetaire::query()
+            ->whereHas('budget', fn($q) => $q->sansExercice()->where('exercice_id', $exerciceId))
+            ->pluck('nomenclature_id', 'id');
+
+        if ($nomenclatures->isEmpty()) {
+            return [];
+        }
+
+        $parId = [];
+        $cumuler = function (int $id, float $moins, float $plus) use (&$parId): void {
+            $parId[$id]['moins'] = ($parId[$id]['moins'] ?? 0.0) + $moins;
+            $parId[$id]['plus'] = ($parId[$id]['plus'] ?? 0.0) + $plus;
+        };
+
+        // Une colonne de virement ne se conçoit qu'en francs positifs : le sens est dit par la colonne.
+        VirementBudgetaire::query()
+            ->sansExercice()
+            ->where('statut', 'execute')
+            ->where(function ($q) use ($nomenclatures): void {
+                $q->whereIn('ligne_source_id', $nomenclatures->keys())
+                    ->orWhereIn('ligne_destination_id', $nomenclatures->keys());
+            })
+            ->get(['ligne_source_id', 'ligne_destination_id', 'montant'])
+            ->each(function (VirementBudgetaire $virement) use ($nomenclatures, $cumuler): void {
+                $montant = abs((float) $virement->montant);
+                $source = (int) ($nomenclatures[$virement->ligne_source_id] ?? 0);
+                $destination = (int) ($nomenclatures[$virement->ligne_destination_id] ?? 0);
+
+                if ($source > 0) {
+                    $cumuler($source, $montant, 0.0);
+                }
+                if ($destination > 0) {
+                    $cumuler($destination, 0.0, $montant);
+                }
+            });
+
+        MouvementCollectif::query()
+            ->where('type', 'depense')
+            ->where(fn($q) => $q->whereNull('statut')->orWhereNotIn('statut', ['annule', 'annulee']))
+            ->whereNull('date_annulation')
+            ->whereHas('collectif', fn($q) => $q->where('statut', 'adopte'))
+            ->get(['ligne_depense_id', 'nouvelle_ligne_depense_id', 'montant_modification'])
+            ->each(function (MouvementCollectif $mouvement) use ($nomenclatures, $cumuler): void {
+                $id = (int) ($nomenclatures[$mouvement->ligne_depense_id]
+                    ?? $nomenclatures[$mouvement->nouvelle_ligne_depense_id]
+                    ?? 0);
+
+                if ($id === 0) {
+                    return;
+                }
+
+                $montant = (float) $mouvement->montant_modification;
+                $montant < 0 ? $cumuler($id, -$montant, 0.0) : $cumuler($id, 0.0, $montant);
+            });
 
         return $parId;
     }
@@ -335,8 +453,10 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
     protected function note(string $type): string
     {
         return $type === 'depense'
-            ? 'Prévisions : budget rectifié à défaut de budget initial. Réalisations : montant porté sur la ligne '
-              . 'budgétaire à défaut d\'engagements définitifs.'
+            ? 'Prévisions : budget initial de l\'année du collectif, budget rectifié pour les années closes. '
+              . 'Virements : virements exécutés et mouvements de collectifs adoptés, retirés à la ligne source, '
+              . 'apportés à la ligne de destination. Réalisations : montant porté sur la ligne budgétaire à défaut '
+              . 'd\'engagements définitifs.'
             : 'Prévisions : montant rectifié à défaut du montant prévu initialement. Réalisations : montant porté sur '
               . 'la ligne de prévision à défaut des montants recouvrés.';
     }

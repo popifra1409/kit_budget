@@ -225,14 +225,14 @@
         @endif
 
         <p class="sa-note">
-            <b>Note de lecture.</b> T. Émissions = montant attendu des recettes saisies du mois
+            <b>Note de lecture.</b> T. Émissions = montant émis des recettes saisies du mois
             (constaté à défaut d'encaissé), T. Recettes réelles = montant encaissé saisi dans le logiciel
             de gestion, Recettes de l'AC = montant porté au registre de l'Agent Comptable.
-            Écart Émis − Réel = attendu − encaissé (le reste à recouvrer du mois) ;
+            Écart Émis − Réel = émission − encaissé (le reste à recouvrer du mois) ;
             Écart Réel − AC = encaissé − perçu par l'AC (ce que la caisse dit avoir encaissé et que l'AC
             n'a pas porté). Une case vide laisse la perception à <b>NULL</b> — rien n'est porté ;
             un <b>0</b> tapé est une perception nulle saisie. Le GAB du tableau de suivi reste, lui,
-            attendu − perçu AC : les deux chiffres diffèrent de l'écart Émis − Réel du mois.
+            émission − perçu AC : les deux chiffres diffèrent de l'écart Émis − Réel du mois.
         </p>
     </div>
 </x-filament-panels::page>

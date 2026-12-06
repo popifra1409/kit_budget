@@ -504,8 +504,8 @@ class CollectifBudgetaireResource extends Resource
 
     /**
      * Le champ commun des deux modals. La liste vient du service — le modal ne peut proposer que ce
-     * que la garde accepte — et son premier choix est la fenêtre complète du classeur, celle que
-     * l'état rendait avant qu'on puisse la raccourcir.
+     * que la garde accepte — et son choix par défaut est la fenêtre du classeur soumis : une année
+     * passée côté dépenses, deux côté recettes.
      *
      * @return array<int, Forms\Component>
      */
@@ -516,30 +516,32 @@ class CollectifBudgetaireResource extends Resource
                 ->label('Année où commence l\'état')
                 ->options(function (CollectifBudgetaire $record): array {
                     $n = (int) $record->exercice?->annee;
-                    $complete = $n - 3;
-                    $fin = $n + 1;
+                    $defaut = $n - 1;
 
                     return collect(app(CollectifBudgetaireService::class)->anneesProposables($record))
-                        ->mapWithKeys(function (int $annee) use ($fin, $complete): array {
-                            $colonnes = $fin - $annee + 1;
+                        ->mapWithKeys(function (int $annee) use ($defaut): array {
+                            $passnees = max(0, $defaut - $annee + 1);
 
                             return [
-                                (string) $annee => $annee . ' — ' . $colonnes
-                                    . ' année' . ($colonnes > 1 ? 's' : '') . ', '
-                                    . ($annee === $complete ? 'fenêtre complète du classeur' : 'passé raccourci'),
+                                (string) $annee => $annee . ' — ' . $passnees
+                                    . ' année' . ($passnees > 1 ? 's' : '') . ' passée' . ($passnees > 1 ? 's' : '')
+                                    . ' en dépenses, '
+                                    . ($annee === $defaut ? 'la fenêtre du classeur'
+                                        : ($annee > $defaut ? 'passé coupé' : 'passé rallongé')),
                             ];
                         })
                         ->all();
                 })
                 ->default(fn (CollectifBudgetaire $record): ?string => $record->exercice
-                    ? (string) ((int) $record->exercice->annee - 3)
+                    ? (string) ((int) $record->exercice->annee - 1)
                     : null)
-                ->helperText('Choisir une année plus tardive retire ses colonnes du passé ; la fenêtre s\'arrête toujours à '
-                    . 'l\'exercice suivant celui du collectif.'),
+                ->helperText('Le classeur soumis ne garde qu\'une année passée en dépenses et deux en recettes : '
+                    . 'choisir une année plus ancienne rallonge le passé de la feuille des dépenses, une année plus '
+                    . 'tardive le coupe. La fenêtre s\'arrête toujours à l\'exercice suivant celui du collectif.'),
         ];
     }
 
-    /** Le modal rend une chaîne ; hors liste ou vide, c'est la fenêtre complète qui part au service. */
+    /** Le modal rend une chaîne ; hors liste ou vide, c'est la fenêtre du classeur qui part au service. */
     public static function departChoisi(array $data): ?int
     {
         return filled($data['annee_depart'] ?? null) ? (int) $data['annee_depart'] : null;
@@ -563,7 +565,7 @@ class CollectifBudgetaireResource extends Resource
 
         $structure = ParametresStructure::where('actif', true)->first() ?? ParametresStructure::first();
 
-        if ((float) $donnees['depenses']['general'][$anneeLue]['prev'] + (float) $donnees['recettes']['general'][$anneeLue]['prev'] == 0.0) {
+        if ((float) $donnees['depenses']['general'][$anneeLue]['definitif'] + (float) $donnees['recettes']['general'][$anneeLue]['prev'] == 0.0) {
             Notification::make()->title('État rendu sans montants')
                 ->body("Aucun budget ni prévision de recettes n'est rattaché à l'exercice {$anneeLue} : les deux feuilles sortent à zéro.")
                 ->warning()->persistent()->send();

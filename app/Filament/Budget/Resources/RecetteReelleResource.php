@@ -226,11 +226,11 @@ class RecetteReelleResource extends Resource
                     ]),
                 ]),
 
-            Forms\Components\Section::make('Recette attendue et recette encaissée')
-                ->description('Le reste à recouvrer (RAR) = attendue − encaissée est calculé automatiquement. Seul l\'encaissé compte dans le recouvré.')
+            Forms\Components\Section::make('Émission et recette encaissée')
+                ->description('Le reste à recouvrer (RAR) = émission − encaissée est calculé automatiquement. Seul l\'encaissé compte dans le recouvré.')
                 ->schema([
                     Forms\Components\TextInput::make('montant_constate')
-                        ->label('Recette attendue (constatée)')
+                        ->label('Émission (recette constatée)')
                         ->helperText('Créance : facture, prise en charge, convention, subvention notifiée… Saisir 0 si aucune facture n\'a été réalisée sur la période.')
                         ->numeric()->required()->minValue(0)->prefix('FCFA')
                         ->live(onBlur: true)
@@ -246,7 +246,7 @@ class RecetteReelleResource extends Resource
                         ->helperText('0 si rien n\'est encore perçu ; montant partiel si la créance n\'est payée qu\'en partie.')
                         ->numeric()->required()->minValue(0)->prefix('FCFA')
                         ->lte('montant_constate')
-                        ->validationMessages(['lte' => "L'encaissé ne peut pas dépasser la recette attendue."])
+                        ->validationMessages(['lte' => "L'encaissé ne peut pas dépasser l'émission."])
                         ->live(onBlur: true),
 
                     Forms\Components\Placeholder::make('_rar')
@@ -346,8 +346,8 @@ class RecetteReelleResource extends Resource
                     ),
 
                 Tables\Columns\TextColumn::make('montant_constate')
-                    ->label('Attendue')->money('XAF')->sortable()
-                    ->summarize(Tables\Columns\Summarizers\Sum::make()->money('XAF')->label('Attendue')),
+                    ->label('Émission')->money('XAF')->sortable()
+                    ->summarize(Tables\Columns\Summarizers\Sum::make()->money('XAF')->label('Émission')),
 
                 Tables\Columns\TextColumn::make('montant')
                     ->label('Encaissée')->money('XAF')->sortable()->weight('bold')->color('success')
@@ -419,7 +419,7 @@ class RecetteReelleResource extends Resource
                         ->icon('heroicon-o-banknotes')
                         ->color('success')
                         ->visible(fn($record) => $record->reste_a_recouvrer > 0 && !in_array($record->statut, ['comptabilisee', 'validee'], true))
-                        ->modalDescription(fn($record) => 'Attendue : ' . number_format((float) $record->montant_constate, 0, ',', ' ')
+                        ->modalDescription(fn($record) => 'Émission : ' . number_format((float) $record->montant_constate, 0, ',', ' ')
                             . ' · déjà encaissée : ' . number_format((float) $record->montant, 0, ',', ' ')
                             . ' · reste à recouvrer : ' . number_format($record->reste_a_recouvrer, 0, ',', ' ') . ' FCFA'
                             . ($record->payeur ? " ({$record->payeur})" : ''))
@@ -492,6 +492,19 @@ class RecetteReelleResource extends Resource
                             ->options(\App\Services\Budget\EtatRecettesSaisiesService::REGROUPEMENTS)
                             ->default('ligne')->inline()->required(),
 
+                        // « Recettes propres », « Subventions »… : les groupes sont la nomenclature de
+                        // la structure, pas une liste de la maison. Un choix hors liste traverserait
+                        // v3 sans refus (les options ne sont pas validées) — la porte lit la liste.
+                        Forms\Components\Radio::make('modele')
+                            ->label('Modèle de recettes')
+                            ->options(fn() => \App\Services\Budget\EtatRecettesSaisiesService::optionsGroupe())
+                            ->default(\App\Services\Budget\EtatRecettesSaisiesService::TOUTES)
+                            ->columns(2)->required()
+                            // Les clés numériques de l'array PHP ressortent en `int` de getOptions() :
+                            // sans ce cast, « 7 » soumis par le radio se refuserait lui-même.
+                            ->in(fn(Forms\Components\Radio $component) => array_map('strval', array_keys($component->getOptions())))
+                            ->helperText('Un seul groupe de nomenclature de recettes, ou l\'ensemble. Les libellés sont ceux paramétrés pour la structure.'),
+
                         Forms\Components\Select::make('tiers_recette_id')
                             ->label('Débiteur / payeur (facultatif)')
                             ->options(fn() => \App\Models\TiersRecette::orderBy('nom')->pluck('nom', 'id'))
@@ -517,6 +530,10 @@ class RecetteReelleResource extends Resource
                         isset($data['periode']) ? (int) $data['periode'] : null,
                         $data['regroupement'] ?? 'ligne',
                         isset($data['tiers_recette_id']) ? (int) $data['tiers_recette_id'] : null,
+                        null,
+                        \App\Services\Budget\EtatRecettesSaisiesService::groupeChoisi(
+                            isset($data['modele']) ? (string) $data['modele'] : null
+                        ),
                     )),
             ])
             ->bulkActions([
@@ -642,7 +659,7 @@ class RecetteReelleResource extends Resource
                 ->columns(3),
 
             Forms\Components\Section::make('Recettes')
-                ->description('« Attendue » = montant facturé du mois ; saisir 0 lorsqu\'aucune facture n\'a été réalisée.')
+                ->description('« Émission » = montant facturé du mois ; saisir 0 lorsqu\'aucune facture n\'a été réalisée.')
                 ->schema([
                     Forms\Components\Repeater::make('recettes')
                         ->label('')
@@ -669,7 +686,7 @@ class RecetteReelleResource extends Resource
                             ])->columnSpan(3),
 
                             Forms\Components\TextInput::make('montant_constate')
-                                ->label('Attendue')
+                                ->label('Émission')
                                 ->numeric()->required()->minValue(0)
                                 ->live(onBlur: true)
                                 ->afterStateUpdated(function ($state, Get $get, Forms\Set $set) {
@@ -682,7 +699,7 @@ class RecetteReelleResource extends Resource
                                 ->label('Encaissée')
                                 ->numeric()->required()->minValue(0)
                                 ->lte('montant_constate')
-                                ->validationMessages(['lte' => "L'encaissé ne peut pas dépasser l'attendu."])
+                                ->validationMessages(['lte' => "L'encaissé ne peut pas dépasser l'émission."])
                                 ->live(onBlur: true),
 
                             Forms\Components\Placeholder::make('_rar')
@@ -732,8 +749,8 @@ class RecetteReelleResource extends Resource
                         ->addActionLabel('Ajouter une recette')
                         ->cloneable()
                         ->reorderable(false)
-                        ->itemLabel(fn(array $state) => filled($state['montant_constate'] ?? null)
-                            ? $f($state['montant_constate']) . ' attendu · ' . $f($state['montant'] ?? 0) . ' encaissé'
+                        ->itemLabel(fn(array $state) => filled($state['montant'] ?? null)
+                            ? $f($state['montant_constate']) . ' émission · ' . $f($state['montant'] ?? 0) . ' encaissé'
                             : 'Nouvelle recette')
                         ->live(),
 
@@ -744,7 +761,7 @@ class RecetteReelleResource extends Resource
                             $attendu = $lignes->sum(fn($l) => (float) ($l['montant_constate'] ?? 0));
                             $encaisse = $lignes->sum(fn($l) => (float) ($l['montant'] ?? 0));
                             return new \Illuminate\Support\HtmlString(
-                                '<strong>' . $lignes->count() . '</strong> recette(s) · attendu <strong>' . $f($attendu) . '</strong>'
+                                '<strong>' . $lignes->count() . '</strong> recette(s) · émission <strong>' . $f($attendu) . '</strong>'
                                     . ' · encaissé <strong style="color:#166534;">' . $f($encaisse) . '</strong>'
                                     . ' · RAR <strong style="color:#b45309;">' . $f(max(0, $attendu - $encaisse)) . '</strong> FCFA'
                             );
@@ -755,7 +772,8 @@ class RecetteReelleResource extends Resource
 
     /** ✅ PDF de l'état des recettes saisies (contrôle de la saisie). */
     public static function telechargerEtat(?int $exerciceId, string $typePeriode, ?int $valeurPeriode,
-                                           string $regroupement, ?int $tiersId, ?array $ids = null)
+                                           string $regroupement, ?int $tiersId, ?array $ids = null,
+                                           ?int $groupeId = null)
     {
         $service = \App\Services\Budget\EtatRecettesSaisiesService::class;
 
@@ -764,13 +782,17 @@ class RecetteReelleResource extends Resource
             ? ['mois' => null, 'libelle' => null]
             : $service::periode($typePeriode, $valeurPeriode, (int) (Exercice::find($exerciceId)?->annee ?? now()->year));
 
-        $etat = app($service)->construire($exerciceId, $periode['mois'], $regroupement, $tiersId, $ids, $periode['libelle']);
+        $etat = app($service)->construire($exerciceId, $periode['mois'], $regroupement, $tiersId, $ids,
+            $periode['libelle'], $groupeId);
 
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.etat-recettes-saisies', $etat + [
             'structure' => \App\Models\ParametresStructure::where('actif', true)->first() ?? \App\Models\ParametresStructure::first(),
         ])->setPaper('a4', 'landscape');
 
+        // Le modèle choisi se lit dans le nom du fichier : deux états imprimés le même jour ne
+        // doivent pas se recouvrir sans qu'on sache lequel ne porte que sur les subventions.
         $suffixe = $ids ? 'selection' : $typePeriode . ($valeurPeriode ? str_pad((string) $valeurPeriode, 2, '0', STR_PAD_LEFT) : '');
+        $suffixe .= $etat['modele'] ? '_' . \Illuminate\Support\Str::slug($etat['modele']) : '';
 
         return response()->streamDownload(fn() => print($pdf->output()), "recettes_saisies_{$suffixe}_" . now()->format('Ymd_His') . '.pdf');
     }

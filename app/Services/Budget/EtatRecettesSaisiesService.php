@@ -3,9 +3,11 @@
 namespace App\Services\Budget;
 
 use App\Models\Exercice;
+use App\Models\GroupeNomenclature;
 use App\Models\PrevisionRecetteMensuelle;
 use App\Models\RecetteReelle;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * État des recettes réelles SAISIES, pour le contrôle de la saisie (pointage avec les pièces).
@@ -16,6 +18,12 @@ use Illuminate\Support\Collection;
  *    sous-total par groupe. C'est l'état que l'on imprime pour pointer une période ;
  *  - « Par débiteur » et « Chronologique » : le tableau détaillé, une ligne par recette saisie
  *    (numéro, date, pièce) — le seul où le numéro et la date ont un sens.
+ *
+ * La grille se lit contre le registre des recettes perçues par l'agent comptable : la colonne
+ * « Recettes AC » est le montant porté au registre pour les mois retenus, l'écart AC la différence
+ * avec l'encaissé saisi, et le taux le rapport AC ÷ Émission (la colonne « attendu » de la grille,
+ * que l'impression nomme « Émission ») — c'est le registre, pas la saisie, qui
+ * sert de base à la projection budgétaire.
  *
  * La sélection de recettes (impression groupée) reste détaillée : le pointage porte sur les pièces.
  */
@@ -34,6 +42,9 @@ class EtatRecettesSaisiesService
     /** Panier final de la grille : une ligne sans groupe doit rester imprimable. */
     public const SANS_GROUPE = 'Sans groupe de nomenclature';
 
+    /** Valeur du radio « Modèle de recettes » qui ne filtre rien. */
+    public const TOUTES = 'toutes';
+
     /** Options du second champ de la période, selon le type choisi. */
     public static function optionsPeriode(string $type): array
     {
@@ -44,6 +55,44 @@ class EtatRecettesSaisiesService
             'annee' => [1 => 'Les douze mois'],
             default => self::MOIS,
         };
+    }
+
+    /**
+     * Les modèles de recettes proposés au modal : tout, ou un groupe de nomenclature de recette.
+     *
+     * Les groupes se lisent dans la base : les libellés diffèrent d'une structure à l'autre
+     * (« Subventions de l'État » ici, « DOTATIONS ET SUBVENTIONS » ailleurs) et rien ne doit être
+     * codé en dur. Les groupes inactifs restent proposés — leurs recettes saisies doivent pouvoir
+     * se pointer.
+     *
+     * @return array<string, string>
+     */
+    public static function optionsGroupe(): array
+    {
+        return [self::TOUTES => 'Toutes les recettes'] + GroupeNomenclature::query()
+            ->recettes()->ordonne()->orderBy('libelle')
+            ->pluck('libelle', 'id')
+            ->mapWithKeys(fn ($libelle, $id): array => [(string) $id => trim((string) $libelle)])
+            ->all();
+    }
+
+    /**
+     * La valeur soumise du radio « Modèle de recettes » → identifiant de groupe, ou null.
+     * Une frappe hors liste ne filtre rien : elle rend l'ensemble plutôt qu'un périmètre inventé.
+     */
+    public static function groupeChoisi(?string $modele): ?int
+    {
+        return $modele && $modele !== self::TOUTES && ctype_digit($modele) ? (int) $modele : null;
+    }
+
+
+    /**
+     * Le registre de l'AC est-il installé sur cette structure ? Un parc dont le schéma n'a pas
+     * encore reçu la migration doit imprimer l'état avec une note plutôt qu'une colonne vide à 0.
+     */
+    public static function registreInstalle(): bool
+    {
+        return Schema::hasColumn('previsions_recettes_mensuelles', 'montant_percu_ac');
     }
 
     /**
@@ -80,10 +129,14 @@ class EtatRecettesSaisiesService
     /**
      * @param array|null $mois mois de l'exercice (1..12) ; null = tous les mois de l'exercice
      * @param array|null $ids  recettes précises (impression d'une sélection) ; prioritaire sur les autres filtres
+     * @param int|null   $groupeId modèle de recettes : un seul groupe de nomenclature, null = toutes
      */
     public function construire(?int $exerciceId, ?array $mois = null, string $regroupement = 'ligne',
-                               ?int $tiersId = null, ?array $ids = null, ?string $libellePeriode = null): array
+                               ?int $tiersId = null, ?array $ids = null, ?string $libellePeriode = null,
+                               ?int $groupeId = null): array
     {
+        $registre = self::registreInstalle();
+
         // withTrashed() sur la ligne et la nomenclature : une recette ancienne dont la nomenclature est
         // passée à la corbeille doit tout de même se ranger dans son groupe, pas en « sans groupe ».
         $recettes = RecetteReelle::query()
@@ -112,6 +165,7 @@ class EtatRecettesSaisiesService
                     'ligne'      => $r->previsionRecetteMensuelle?->lignePrevisionRecette?->libelle_nomenclature ?? $r->libelle,
                     'ligne_id'   => $r->previsionRecetteMensuelle?->ligne_prevision_recette_id,
                     'groupe'     => $groupe?->libelle ?? self::SANS_GROUPE,
+                    'groupe_id'  => $groupe?->id,
                     'groupe_code' => $groupe?->code,
                     'groupe_ordre' => $groupe?->ordre ?? PHP_INT_MAX,
                     'debiteur'   => $r->tiers?->nom ?? $r->payeur ?? '—',
@@ -124,6 +178,15 @@ class EtatRecettesSaisiesService
                     'observations' => $r->observations,
                 ];
             });
+
+        // Le modèle se filtre ici, avant tout le reste : la grille, les sections et les totaux
+        // doivent rendre le même périmètre. Filtrage en PHP et non whereHas() — la nomenclature est
+        // sous scope d'exercice et porte la corbeille, une sous-requête perdrait les lignes anciennes.
+        $modele = null;
+        if ($groupeId) {
+            $modele = $this->propre((string) GroupeNomenclature::find($groupeId)?->libelle);
+            $recettes = $recettes->filter(fn (array $r): bool => $r['groupe_id'] === $groupeId)->values();
+        }
 
         // La prévision est celle d'une période de l'exercice : sans exercice retenu (sélection) ou
         // avec un filtre débiteur (qui ne porte que sur une partie des saisies de la ligne), la
@@ -143,8 +206,10 @@ class EtatRecettesSaisiesService
                 ? implode(', ', array_map(fn ($m) => self::MOIS[$m] ?? $m, $mois))
                 : null),
             'regroupement' => self::REGROUPEMENTS[$regroupement] ?? $regroupement,
+            'modele'       => $modele,
+            'registre_ac'  => $registre,
             'selection'    => (bool) $ids,
-            'grille'       => $grille ? $this->parCode($recettes, $exerciceId, $mois) : null,
+            'grille'       => $grille ? $this->parCode($recettes, $exerciceId, $mois, $groupeId, $registre) : null,
             'sections'     => $sections,
             'totaux' => [
                 'nombre'   => $recettes->count(),
@@ -157,17 +222,20 @@ class EtatRecettesSaisiesService
     }
 
     /**
-     * La grille par code : les saisies d'une même imputation sont additionnées, la prévision de
-     * la période ajoutée, et l'ensemble rangé sous le bandeau de son groupe de nomenclature.
+     * La grille par code : les saisies d'une même imputation sont additionnées, la prévision et le
+     * perçu du registre de l'AC pour la période ajoutés, et l'ensemble rangé sous le bandeau de son
+     * groupe de nomenclature.
      *
      * Un code prévu sans aucune saisie reste imprimé (c'est l'oubli à signaler) ; un code saisi
-     * sans prévision pour la période aussi. L'écart est la différence Attendu − Encaissé plutôt que
-     * la somme des restes à recouvrer : un encaissement supérieur à l'attendu doit se lire en
-     * négatif au lieu de s'effacer dans un total.
+     * sans prévision pour la période aussi, de même qu'un code que seul le registre de l'AC
+     * mentionne. L'écart est la différence Émission − Encaissé plutôt que la somme des restes à
+     * recouvrer : un encaissement supérieur à l'émission doit se lire en négatif au lieu de
+     * s'effacer dans un total.
      *
      * @return array{groupes: list<array>, lignes: list<array>, totaux: array}
      */
-    protected function parCode(Collection $recettes, int $exerciceId, ?array $mois): array
+    protected function parCode(Collection $recettes, int $exerciceId, ?array $mois,
+                               ?int $groupeId = null, bool $registre = true): array
     {
         $codes = [];
 
@@ -181,9 +249,21 @@ class EtatRecettesSaisiesService
             }
 
             $groupe = $ligne?->nomenclature?->groupe;
+            if ($groupeId && $groupe?->id !== $groupeId) {
+                continue;
+            }
+
             $this->case($codes, $code, $ligne?->libelle_nomenclature,
                 $groupe?->libelle ?? self::SANS_GROUPE, $groupe?->ordre ?? PHP_INT_MAX);
             $codes[$code]['prevision'] += (float) $mensuelle->montant_prevu;
+
+            // Le perçu de l'AC se lit sur la MÊME ligne mensuelle que la prévision. Une case vide
+            // n'est pas un 0 F : elle ne s'additionne pas et ne compte pas, sinon un registre
+            // silencieusement non tenu se lirait « 0 % de recouvrement ».
+            if ($registre && $mensuelle->montant_percu_ac !== null) {
+                $codes[$code]['percu_ac'] += (float) $mensuelle->montant_percu_ac;
+                $codes[$code]['cases_ac']++;
+            }
         }
 
         foreach ($recettes as $r) {
@@ -199,13 +279,13 @@ class EtatRecettesSaisiesService
             // Une clé numérique devient un entier côté PHP : sans ce cast, une imputation à
             // zéro initial (010203) s'imprimerait 10203 et son tri serait faux.
             $c['code'] = (string) $code;
-            if ($c['nombre'] === 0 && $c['prevision'] <= 0 && $c['attendu'] <= 0 && $c['encaisse'] <= 0) {
-                // Ni prévision sur la période ni saisie : rien à pointer, rien à additionner.
+            if ($c['nombre'] === 0 && $c['prevision'] <= 0 && $c['attendu'] <= 0
+                && $c['encaisse'] <= 0 && $c['percu_ac'] <= 0) {
+                // Ni prévision, ni saisie, ni perçu au registre sur la période : rien à pointer.
                 continue;
             }
 
-            $c['ecart'] = round($c['attendu'] - $c['encaisse'], 2);
-            $c['taux'] = $this->taux($c['prevision'], $c['encaisse']);
+            $this->finaliser($c);
             $c['observation'] = $this->observation($c);
             $lignes[] = $c;
         }
@@ -217,7 +297,8 @@ class EtatRecettesSaisiesService
         foreach ($lignes as $ligne) {
             if (! isset($groupes[$ligne['groupe']])) {
                 $groupes[$ligne['groupe']] = ['libelle' => $ligne['groupe'], 'groupe_ordre' => $ligne['groupe_ordre'],
-                    'lignes' => [], 'prevision' => 0.0, 'attendu' => 0.0, 'encaisse' => 0.0, 'nombre' => 0, 'codes' => 0];
+                    'lignes' => [], 'prevision' => 0.0, 'attendu' => 0.0, 'encaisse' => 0.0,
+                    'percu_ac' => 0.0, 'cases_ac' => 0, 'nombre' => 0, 'codes' => 0];
             }
 
             $groupes[$ligne['groupe']]['lignes'][] = $ligne;
@@ -228,17 +309,16 @@ class EtatRecettesSaisiesService
         $groupes = array_values($groupes);
         usort($groupes, fn (array $a, array $b) => $a['groupe_ordre'] <=> $b['groupe_ordre'] ?: strcmp($a['libelle'], $b['libelle']));
 
-        $totaux = ['prevision' => 0.0, 'attendu' => 0.0, 'encaisse' => 0.0, 'ecart' => 0.0, 'nombre' => 0, 'codes' => 0];
+        $totaux = ['prevision' => 0.0, 'attendu' => 0.0, 'encaisse' => 0.0, 'percu_ac' => 0.0, 'cases_ac' => 0,
+            'ecart' => 0.0, 'nombre' => 0, 'codes' => 0];
         foreach ($groupes as &$groupe) {
             $this->accumuler($totaux, $groupe);
             $totaux['codes'] += $groupe['codes'];
-            $groupe['ecart'] = round($groupe['attendu'] - $groupe['encaisse'], 2);
-            $groupe['taux'] = $this->taux($groupe['prevision'], $groupe['encaisse']);
+            $this->finaliser($groupe);
         }
         unset($groupe);
 
-        $totaux['ecart'] = round($totaux['attendu'] - $totaux['encaisse'], 2);
-        $totaux['taux'] = $this->taux($totaux['prevision'], $totaux['encaisse']);
+        $this->finaliser($totaux);
 
         return ['groupes' => $groupes, 'lignes' => $lignes, 'totaux' => $totaux];
     }
@@ -254,7 +334,8 @@ class EtatRecettesSaisiesService
         if (! isset($codes[$code])) {
             $codes[$code] = ['code' => $code, 'tri' => str_pad($code, 6, '0'),
                 'libelle' => $this->propre((string) $libelle), 'groupe' => $groupe, 'groupe_ordre' => $groupeOrdre,
-                'prevision' => 0.0, 'attendu' => 0.0, 'encaisse' => 0.0, 'ecart' => 0.0, 'nombre' => 0];
+                'prevision' => 0.0, 'attendu' => 0.0, 'encaisse' => 0.0, 'percu_ac' => 0.0, 'cases_ac' => 0,
+                'ecart' => 0.0, 'nombre' => 0];
 
             return;
         }
@@ -267,17 +348,37 @@ class EtatRecettesSaisiesService
     /** @param array<string, int|float> $total */
     protected function accumuler(array &$total, array $ligne): void
     {
-        foreach (['prevision', 'attendu', 'encaisse'] as $cle) {
+        foreach (['prevision', 'attendu', 'encaisse', 'percu_ac'] as $cle) {
             $total[$cle] += (float) $ligne[$cle];
         }
 
+        // Les compteurs ne s'additionnent pas comme les montants : ce sont des entiers.
         $total['nombre'] += (int) $ligne['nombre'];
+        $total['cases_ac'] += (int) $ligne['cases_ac'];
     }
 
-    /** @param array<string, int|float> $ligne */
-    protected function taux(float $prevision, float $encaisse): ?float
+    /**
+     * Les trois lectures dérivées d'une ligne, d'un sous-total de groupe ou du TOTAL : même règle
+     * aux trois niveaux, sinon le sous-total ne ferme plus sur ses lignes.
+     *
+     * @param array<string, int|float|null> $c
+     */
+    protected function finaliser(array &$c): void
     {
-        return $prevision > 0 ? round($encaisse / $prevision * 100, 1) : null;
+        $c['ac'] = $c['cases_ac'] > 0 ? round((float) $c['percu_ac'], 2) : null;
+        $c['ecart'] = round((float) $c['attendu'] - (float) $c['encaisse'], 2);
+        $c['ecart_ac'] = $c['ac'] === null ? null : round((float) $c['encaisse'] - (float) $c['percu_ac'], 2);
+        $c['taux'] = $this->taux((float) $c['attendu'], (float) $c['percu_ac'], (int) $c['cases_ac']);
+    }
+
+    /**
+     * Taux de la grille : le perçu du registre de l'AC rapporté à l'attendu — la projection
+     * budgétaire se construit sur le registre, pas sur les pièces saisies. Un registre muet
+     * (aucune case remplie sur la période) ne se lit pas 0 %, et un attendu nul ne se divise pas.
+     */
+    protected function taux(float $attendu, float $percuAc, int $cases): ?float
+    {
+        return $cases > 0 && $attendu > 0 ? round($percuAc / $attendu * 100, 1) : null;
     }
 
     /**
@@ -296,7 +397,7 @@ class EtatRecettesSaisiesService
         }
 
         if ($ligne['encaisse'] > $ligne['attendu']) {
-            return 'Encaissé supérieur à l\'attendu';
+            return 'Encaissé supérieur à l\'émission';
         }
 
         return '';

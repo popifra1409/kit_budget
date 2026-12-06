@@ -20,6 +20,13 @@ abstract class EtatBudgetaireGabarit
     private const NIVEAUX_ATTENDUS = [2, 3, 6];
 
     /**
+     * Les valeurs qu'une ligne porte pour une année. Un enfant qui ajoute une colonne —
+     * « Virement (-) », « Prévisions définitives » — y déclare sa clé : c'est elle que
+     * `cellules()` lira dans le plan et qu'`accumuler()` additionnera dans les totaux.
+     */
+    protected const CLES_MONTANT = ['prev', 'real', 'vir_moins', 'vir_plus', 'definitif'];
+
+    /**
      * Le plan de colonnes et les années couvertes de la section en cours de construction :
      * `ligne()` y puise les cellules, pour que l'Excel et le PDF rendent le même octet.
      */
@@ -27,17 +34,20 @@ abstract class EtatBudgetaireGabarit
     protected array $couvertesCourantes = [];
 
     /**
-     * Le plan de colonnes d'une feuille : [genre, années portées, libellé d'en-tête].
+     * Le plan de colonnes d'une feuille : [genre, années portées, libellé d'en-tête],
+     * éventuellement suivi de la clé de montant que la colonne rend (taux, total).
      */
     abstract protected function colonnes(string $type, array $annees): array;
 
     /**
-     * Prévision et réalisation d'une année, agrégées PAR CODE de nomenclature.
+     * Les montants d'une année, agrégés PAR CODE de nomenclature : `prev` et `real` sont
+     * attendus, les autres clés de `CLES_MONTANT` sont zeroes par la trame quand l'état ne
+     * les alimente pas.
      *
      * L'année est passée avec son exercice (peut être absent) : un état peut chiffrer une
      * année pour laquelle il n'existe pas d'exercice, l'autre non.
      *
-     * @return array<string, array{prev: float, real: float}>
+     * @return array<string, array<string, float>>
      */
     abstract protected function montantsParCode(string $type, int $annee, ?int $exerciceId): array;
 
@@ -256,16 +266,15 @@ abstract class EtatBudgetaireGabarit
 
     /**
      * @param array<string, int> $annees
-     * @param array<int, array<string, array{prev: float, real: float}>> $series indexées par année
+     * @param array<int, array<string, array<string, float>>> $series indexées par année
      */
     protected function montantsDeLigne(string $code, array $annees, array $series): array
     {
         $montants = [];
         foreach ($annees as $annee) {
-            $montants[$annee] = [
-                'prev' => (float) ($series[$annee][$code]['prev'] ?? 0),
-                'real' => (float) ($series[$annee][$code]['real'] ?? 0),
-            ];
+            foreach (self::CLES_MONTANT as $cle) {
+                $montants[$annee][$cle] = (float) ($series[$annee][$code][$cle] ?? 0);
+            }
         }
 
         return $montants;
@@ -301,13 +310,21 @@ abstract class EtatBudgetaireGabarit
             if ($genre === 'libelle') return $libelle;
             if ($entete)              return '';
 
+            // Un montant se lit dans la colonne qu'il porte ; un total et un taux cherchent
+            // leur assiette dans le plan, parce que « Prévisions définitives » n'est pas « Prévisions ».
+            $cle = match (true) {
+                isset($col[3]) => $col[3],
+                $genre === 'total', $genre === 'taux' => 'prev',
+                default => $genre,
+            };
+
             if ($genre === 'taux') {
                 if (! in_array($annees, $this->couvertesCourantes, true)) {
                     return '';
                 }
-                $prev = (float) ($montants[$annees]['prev'] ?? 0);
+                $base = (float) ($montants[$annees][$cle] ?? 0);
                 $real = (float) ($montants[$annees]['real'] ?? 0);
-                return $prev > 0 ? round($real / $prev, 4) : '';
+                return $base > 0 ? round($real / $base, 4) : '';
             }
 
             $valeures = [];
@@ -315,7 +332,6 @@ abstract class EtatBudgetaireGabarit
                 if (! in_array($annee, $this->couvertesCourantes, true)) {
                     return '';
                 }
-                $cle = $genre === 'real' ? 'real' : 'prev';
                 $valeures[] = (float) ($montants[$annee][$cle] ?? 0);
             }
 
@@ -330,17 +346,30 @@ abstract class EtatBudgetaireGabarit
     {
         $vecteur = [];
         foreach ($annees as $annee) {
-            $vecteur[$annee] = ['prev' => 0.0, 'real' => 0.0];
+            $vecteur[$annee] = $this->colonnesZero();
         }
 
         return $vecteur;
     }
 
+    /**
+     * Une année sans aucun montant : la trame en a besoin pour les lignes que la base ne
+     * connaît pas, comme pour les colonnes qu'un enfant n'alimente pas.
+     *
+     * @return array<string, float>
+     */
+    protected function colonnesZero(): array
+    {
+        return array_fill_keys(self::CLES_MONTANT, 0.0);
+    }
+
     protected function vecteurNonNul(array $montants): bool
     {
         foreach ($montants as $valueurs) {
-            if ($valueurs['prev'] != 0 || $valueurs['real'] != 0) {
-                return true;
+            foreach (self::CLES_MONTANT as $cle) {
+                if ((float) ($valueurs[$cle] ?? 0) != 0) {
+                    return true;
+                }
             }
         }
 
@@ -350,8 +379,9 @@ abstract class EtatBudgetaireGabarit
     protected function accumuler(array $total, array $montants): array
     {
         foreach ($montants as $annee => $valueurs) {
-            $total[$annee]['prev'] = ($total[$annee]['prev'] ?? 0.0) + $valueurs['prev'];
-            $total[$annee]['real'] = ($total[$annee]['real'] ?? 0.0) + $valueurs['real'];
+            foreach (self::CLES_MONTANT as $cle) {
+                $total[$annee][$cle] = ($total[$annee][$cle] ?? 0.0) + (float) ($valueurs[$cle] ?? 0);
+            }
         }
 
         return $total;

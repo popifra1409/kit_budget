@@ -3,7 +3,11 @@
     $f = fn ($v) => number_format((float) $v, 0, ',', ' ');
     $b = 'border:1px solid #666;padding:2px 3px;';
     $entete = $periode_libelle ?? ($mois ? collect($mois)->map(fn ($m) => E::MOIS[$m] ?? $m)->implode(', ') : null);
-    $colonnes = ['Compte', 'Ligne de recettes', 'Prévision', 'Attendu', 'Encaissé', 'Écart', 'Taux', 'Observation'];
+    $colonnes = ['Compte', 'Ligne de recettes', 'Prévision', 'Émission', 'Encaissé', 'Recettes AC', 'Écart AC', 'Écart', 'Taux AC', 'Observation'];
+    $largeurs = ['5%', '20%', '10%', '10%', '10%', '10%', '9%', '9%', '6%', '11%'];
+    // Une case du registre vide n'est pas un 0 F : elle s'imprime en tiret, comme l'écart et le
+    // taux qui en découlent.
+    $signee = fn (?float $v) => $v === null ? '—' : ($v > 0 ? '+' : '') . $f($v);
 @endphp
 <!DOCTYPE html>
 <html>
@@ -41,22 +45,27 @@
     @if ($exercice) · Exercice {{ $exercice->annee }} @endif
     @if ($entete) · {{ $entete }} @endif
     @if ($selection) · Sélection de recettes @endif
+    @if (! empty($modele)) · {{ $modele }} @endif
     · {{ $regroupement }}
 </div>
 
 @if ($grille)
     <h2>Recettes saisies par ligne de recettes — {{ $grille['totaux']['codes'] }} imputation(s), {{ $grille['totaux']['nombre'] }} recette(s) saisie(s)</h2>
+    @if (! $registre_ac)
+        <p class="rouge">Le registre des recettes perçues par l'agent comptable n'est pas installé sur cette structure
+            (migration non appliquée) : les colonnes « Recettes AC », « Écart AC » et « Taux AC » restent vides.</p>
+    @endif
     <table>
         <thead>
             <tr>
                 @foreach ($colonnes as $i => $c)
-                    <th style="{{ $b }}@if ($i === 0) width:7%; @elseif ($i === 2) width:11%; @elseif ($i === 6) width:7%; @elseif ($i === 7) width:15%; @endif">{{ $c }}</th>
+                    <th style="{{ $b }} width:{{ $largeurs[$i] }};">{{ $c }}</th>
                 @endforeach
             </tr>
         </thead>
         <tbody>
             @forelse ($grille['groupes'] as $s)
-                <tr class="sur-groupe"><td colspan="8" style="{{ $b }}">{{ $s['libelle'] }} — {{ $s['codes'] }} imputation(s), {{ $s['nombre'] }} recette(s) saisie(s)</td></tr>
+                <tr class="sur-groupe"><td colspan="10" style="{{ $b }}">{{ $s['libelle'] }} — {{ $s['codes'] }} imputation(s), {{ $s['nombre'] }} recette(s) saisie(s)</td></tr>
                 @foreach ($s['lignes'] as $l)
                     <tr>
                         <td style="{{ $b }}" class="centre">{{ $l['code'] }}</td>
@@ -64,6 +73,8 @@
                         <td style="{{ $b }}" class="num">{{ $f($l['prevision']) }}</td>
                         <td style="{{ $b }}" class="num">{{ $f($l['attendu']) }}</td>
                         <td style="{{ $b }}" class="num">{{ $f($l['encaisse']) }}</td>
+                        <td style="{{ $b }}" class="num {{ $l['ac'] === null ? 'gris' : '' }}">{{ $l['ac'] === null ? '—' : $f($l['ac']) }}</td>
+                        <td style="{{ $b }}" class="num {{ $l['ecart_ac'] !== null && $l['ecart_ac'] != 0 ? 'rouge' : '' }}">{{ $signee($l['ecart_ac']) }}</td>
                         <td style="{{ $b }}" class="num {{ $l['ecart'] > 0 ? 'orange' : '' }}">{{ $f($l['ecart']) }}</td>
                         <td style="{{ $b }}" class="num">{{ $l['taux'] !== null ? number_format($l['taux'], 1, ',', ' ') . ' %' : '—' }}</td>
                         <td style="{{ $b }}" class="{{ $l['observation'] !== '' ? 'rouge' : '' }}">{{ $l['observation'] }}</td>
@@ -74,18 +85,22 @@
                     <td style="{{ $b }}" class="num">{{ $f($s['prevision']) }}</td>
                     <td style="{{ $b }}" class="num">{{ $f($s['attendu']) }}</td>
                     <td style="{{ $b }}" class="num">{{ $f($s['encaisse']) }}</td>
+                    <td style="{{ $b }}" class="num">{{ $s['ac'] === null ? '—' : $f($s['ac']) }}</td>
+                    <td style="{{ $b }}" class="num">{{ $signee($s['ecart_ac']) }}</td>
                     <td style="{{ $b }}" class="num {{ $s['ecart'] > 0 ? 'orange' : '' }}">{{ $f($s['ecart']) }}</td>
                     <td style="{{ $b }}" class="num">{{ $s['taux'] !== null ? number_format($s['taux'], 1, ',', ' ') . ' %' : '—' }}</td>
                     <td style="{{ $b }}"></td>
                 </tr>
             @empty
-                <tr><td colspan="8" style="{{ $b }}" class="centre gris">Aucune imputation prévue ni saisie pour la période retenue.</td></tr>
+                <tr><td colspan="10" style="{{ $b }}" class="centre gris">Aucune imputation prévue ni saisie pour la période retenue.</td></tr>
             @endforelse
             <tr class="total">
                 <td colspan="2" style="{{ $b }}">TOTAL — {{ $grille['totaux']['codes'] }} imputation(s), {{ $grille['totaux']['nombre'] }} recette(s)</td>
                 <td style="{{ $b }}" class="num">{{ $f($grille['totaux']['prevision']) }}</td>
                 <td style="{{ $b }}" class="num">{{ $f($grille['totaux']['attendu']) }}</td>
                 <td style="{{ $b }}" class="num">{{ $f($grille['totaux']['encaisse']) }}</td>
+                <td style="{{ $b }}" class="num">{{ $grille['totaux']['ac'] === null ? '—' : $f($grille['totaux']['ac']) }}</td>
+                <td style="{{ $b }}" class="num">{{ $signee($grille['totaux']['ecart_ac']) }}</td>
                 <td style="{{ $b }}" class="num">{{ $f($grille['totaux']['ecart']) }}</td>
                 <td style="{{ $b }}" class="num">{{ $grille['totaux']['taux'] !== null ? number_format($grille['totaux']['taux'], 1, ',', ' ') . ' %' : '—' }}</td>
                 <td style="{{ $b }}"></td>
@@ -93,7 +108,11 @@
         </tbody>
     </table>
     <p class="gris">Une ligne par imputation : les recettes saisies sur un même code de nomenclature sont additionnées.
-        Écart = Attendu − Encaissé (négatif si l'encaissé dépasse l'attendu). Taux = Encaissé ÷ Prévision de la période.
+        « Recettes AC » = montant porté au registre des recettes perçues par l'agent comptable pour les mois retenus ;
+        « — » quand le registre ne dit rien pour l'imputation — une case vide n'est pas un encaissement de 0 F.
+        Écart = Émission − Encaissé (négatif si l'encaissé dépasse l'émission). Écart AC = Encaissé − Recettes AC :
+        l'écart de la saisie au registre, à pointer. Taux AC = Recettes AC ÷ Émission — c'est le registre de l'AC,
+        pas la saisie, qui sert de base à la projection budgétaire ; il reste en tiret tant que le registre est muet.
         « Aucune saisie : oubli ? » : la ligne est prévue pour la période sans aucune recette saisie.
         « Sans prévision pour la période » : des recettes sont saisies sur une ligne non prévue — vérifier l'imputation.
         La colonne Observation reste libre pour le pointage à la main.</p>
@@ -107,7 +126,7 @@
                 <th style="{{ $b }}width:6%;">Compte</th>
                 <th style="{{ $b }}">Ligne de recettes</th>
                 <th style="{{ $b }}">Débiteur / payeur</th>
-                <th style="{{ $b }}width:8%;">Attendu</th>
+                <th style="{{ $b }}width:8%;">Émission</th>
                 <th style="{{ $b }}width:8%;">Encaissé</th>
                 <th style="{{ $b }}width:7%;">RAR</th>
                 <th style="{{ $b }}width:6%;">Mode</th>

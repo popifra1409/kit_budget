@@ -81,7 +81,7 @@ class TiersRecetteResource extends Resource
                 Tables\Columns\TextColumn::make('categorie')->label('Catégorie')->badge()
                     ->formatStateUsing(fn($state) => TiersRecette::CATEGORIES[$state] ?? $state),
                 Tables\Columns\TextColumn::make('recettes_count')->label('Recettes')->sortable(),
-                Tables\Columns\TextColumn::make('total_attendu')->label('Attendu')->numeric(0)->sortable(),
+                Tables\Columns\TextColumn::make('total_attendu')->label('Émission')->numeric(0)->sortable(),
                 Tables\Columns\TextColumn::make('total_encaisse')->label('Encaissé')->numeric(0)->sortable()->color('success'),
                 Tables\Columns\TextColumn::make('total_rar')->label('Reste à recouvrer')->numeric(0)->sortable()
                     ->color(fn($state) => (float) $state > 0 ? 'warning' : 'gray')->weight('bold'),
