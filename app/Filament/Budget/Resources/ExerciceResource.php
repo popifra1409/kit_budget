@@ -91,6 +91,63 @@ class ExerciceResource extends Resource
     ];
 
     /**
+     * #167 — l'habillage d'une transition, lu par la liste et par la fiche : le même bouton porte le
+     * même cône et la même couleur des deux côtés.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function habillage(string $methode): array
+    {
+        return self::ACTION_HABILLAGES[$methode] ?? ['heroicon-o-arrow-right', 'primary'];
+    }
+
+    /**
+     * La phrase de modale d'une transition : « quel statut vers quel statut », plus l'avertissement
+     * propre à chaque pas. Une seule source pour la liste et pour la fiche — la couronne se décrit ici,
+     * pas deux fois.
+     */
+    public static function phraseTransition(string $methode, string $de, array $transition, Exercice $record): string
+    {
+        $phrase = "L'exercice {$record->annee} passe de "
+            . Exercice::STATUTS[$de] . ' à ' . Exercice::STATUTS[$transition['vers']] . '.';
+
+        return match ($methode) {
+            'activer' => $phrase . " La couronne se déplace ici : {$record->annee} devient l'année "
+                . "de référence de tous les écrans, l'année ouverte en place garde son statut.",
+            'ouvrirAnnee' => $phrase . " La couronne n'est pas prise : l'année de référence "
+                . 'reste celle en place, et les deux années ouvertes restent saisissables ensemble. '
+                . "Pour déplacer la couronne sur {$record->annee}, utilisez « "
+                . Exercice::ACTION_COURONNE['libelle'] . ' ».',
+            'soumettreArbitrage' => $phrase . " Les chiffres sont verrouillés : plus aucune saisie "
+                . "tant que l'exercice n'est pas redescendu en préparation.",
+            'adopter' => $phrase . " La date et l'auteur de l'adoption sont enregistrés.",
+            'desactiverAnnee' => $phrase . " Refermer n'est pas clôturer : aucun bilan n'est écrit, "
+                . "les documents de {$record->annee} sont conservés et la saisie redevient une "
+                . 'préparation.',
+            'archiver' => $phrase . " L'exercice ne sera plus accessible qu'en consultation.",
+            default => $phrase,
+        };
+    }
+
+    /**
+     * La phrase de la COURONNE (hors TRANSITIONS : elle ne fait pas avancer l'exercice), source unique
+     * de la liste et de la fiche.
+     */
+    public static function phraseCouronne(Exercice $record): string
+    {
+        $reference = Exercice::getActif();
+
+        $entete = $reference && (int) $reference->id !== (int) $record->id
+            ? "L'année de référence **{$reference->annee}** perd la couronne au profit de **{$record->annee}**."
+            : "Aucune année ne tient la couronne : **{$record->annee}** devient l'année de référence.";
+
+        return $entete . "\n\n"
+            . "- Aucun statut n'est modifié : {$record->annee} reste « {$record->getBadgeStatut()} ».\n"
+            . "- La référence borne les tableaux de bord et le choix par défaut de l'exercice de travail.\n"
+            . "- Une année qui tient la couronne ne peut plus être refermée : déplacez-la d'abord.";
+    }
+
+    /**
      * Les actions du cycle de vie, dérivées d'Exercice::TRANSITIONS : une seule source pour
      * « quel statut donne quelle action », et la permission de chaque transition est vérifiée à
      * l'exécution (`authorize`) et pas seulement à l'affichage.
@@ -123,27 +180,9 @@ class ExerciceResource extends Resource
                     ->authorize($transition['permission'])
                     ->requiresConfirmation()
                     ->modalHeading(fn ($record) => $transition['libelle'])
-                    ->modalDescription(function ($record) use ($transition, $de, $methode) {
-                        $phrase = "L'exercice {$record->annee} passe de "
-                            . Exercice::STATUTS[$de] . ' à ' . Exercice::STATUTS[$transition['vers']] . '.';
-
-                        return match ($methode) {
-                            'activer' => $phrase . " La couronne se déplace ici : {$record->annee} devient l'année "
-                                . "de référence de tous les écrans, l'année ouverte en place garde son statut.",
-                            'ouvrirAnnee' => $phrase . " La couronne n'est pas prise : l'année de référence "
-                                . 'reste celle en place, et les deux années ouvertes restent saisissables ensemble. '
-                                . "Pour déplacer la couronne sur {$record->annee}, utilisez « "
-                                . Exercice::ACTION_COURONNE['libelle'] . ' ».',
-                            'soumettreArbitrage' => $phrase . " Les chiffres sont verrouillés : plus aucune saisie "
-                                . "tant que l'exercice n'est pas redescendu en préparation.",
-                            'adopter' => $phrase . " La date et l'auteur de l'adoption sont enregistrés.",
-                            'desactiverAnnee' => $phrase . " Refermer n'est pas clôturer : aucun bilan n'est écrit, "
-                                . "les documents de {$record->annee} sont conservés et la saisie redevient une "
-                                . 'préparation.',
-                            'archiver' => $phrase . " L'exercice ne sera plus accessible qu'en consultation.",
-                            default => $phrase,
-                        };
-                    })
+                    ->modalDescription(fn ($record) => self::phraseTransition(
+                        $methode, $de, $transition, $record
+                    ))
                     ->action(function ($record) use ($transition, $methode) {
                         try {
                             $record->{$methode}(auth()->user());
@@ -461,20 +500,9 @@ class ExerciceResource extends Resource
                         ->authorize(Exercice::ACTION_COURONNE['permission'])
                         ->requiresConfirmation()
                         ->modalHeading(Exercice::ACTION_COURONNE['libelle'])
-                        ->modalDescription(function ($record) {
-                            $reference = Exercice::getActif();
-
-                            $entete = $reference && (int) $reference->id !== (int) $record->id
-                                ? "L'année de référence **{$reference->annee}** perd la couronne au profit de **{$record->annee}**."
-                                : "Aucune année ne tient la couronne : **{$record->annee}** devient l'année de référence.";
-
-                            return new \Illuminate\Support\HtmlString(\Illuminate\Support\Str::markdown(
-                                $entete . "\n\n"
-                                . "- Aucun statut n'est modifié : {$record->annee} reste « {$record->getBadgeStatut()} ».\n"
-                                . "- La référence borne les tableaux de bord et le choix par défaut de l'exercice de travail.\n"
-                                . "- Une année qui tient la couronne ne peut plus être refermée : déplacez-la d'abord."
-                            ));
-                        })
+                        ->modalDescription(fn ($record) => new \Illuminate\Support\HtmlString(
+                            \Illuminate\Support\Str::markdown(self::phraseCouronne($record))
+                        ))
                         ->action(function ($record) {
                             try {
                                 $record->definirReferentiel(auth()->user());

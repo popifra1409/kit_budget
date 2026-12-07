@@ -326,97 +326,110 @@ class Previsions2027ClasseurSeeder extends Seeder
     ];
 
 /**
- * Feuille « Recettes », colonne « Prévisions 2027 » (colonne J) de
- * `Budget Programme 2025-2027 HGY.xlsx` — 81 imputations, dont 57 chiffrées (1 arbitrée à 0 F :
- * 151003) et 24 vides, total 12 356 989 438,00 F — soit 14 781 073 213,00 F au classeur une fois les
- * 22 retombées 2026 revenues.
+ * Feuille « RECETTES », colonne I « Prévisions 2027 » de
+ * `COLLECTIF_2026_2025-2027_CB-2026-004_20261205_181449.xlsx` — 86 lignes pour 85 imputations distinctes
+ * (voir `731207`), dont 80 chiffrées — 25 d'entre elles à 0 F — et 6 vides ; somme des lignes
+ * 13 454 563 811,00 F.
+ * Deux singularités du document sont écrites telles quelles :
+ *   - `731207` tient DEUX lignes : r114 vide, r115 à 658 665 036 F. Une clé ne peut paraître qu'une fois
+ *     dans le tableau — la case chiffrée fait foi, la vide est ignorée.
+ *   - `731206` est stocké en TEXTE ('900 000 000') et non en nombre. La lecture normalise les espaces
+ *     insécables ; sans ça la ligne retomberait sur sa dotation 2026 au lieu de recevoir son chiffre.
+ * Le TOTAL GÉNÉRAL imprimé (r135) est 13 981 073 213,00 F, soit 526 509 402,00 F de plus que la somme des
+ * lignes : 67 000 000,00 F sur le bloc « recettes propres » (r71) et 459 509 402,00 F sur le bloc
+ * « dotations » (r129). La cause est que les sous-totaux sont tapés à la main et se contredisent
+ * eux-mêmes — r22 +11 000 000, r66 +426 000 000, r116 −258 665 036, r123 +61 185 000,
+ * r128 +656 989 438, et r70 laissé vide alors que ses deux lignes font 770 000 000,00 F. C'est la
+ * colonne, ligne à ligne, qui fait foi.
  * `null` = la case est vide AU DOCUMENT : ce n'est pas un zéro, la ligne retombe sur sa dotation
  * 2026. Libellés du document, à titre de rapprochement seulement.
  */
     private const PREVISIONS_RECETTES = [
-        '112000' => null,  // Fonds de reserve au fonctionnement
-        '140001' => null,  // Subvention Spéciale (paiement arriérés acquisition des gén
-        '140002' => null,  // Subvention Spéciale pour construction d'un forage à l'HGY 
-        '140004' => null,  // Subvention spéciale MINEPAT pour acquisition ascenseurs
-        '140005' => null,  // Subvention spéciale MINSANTE pour aménagement et réfection
-        '140006' => null,  // Subvention spéciale MINSANTE pour acquisition des équipeme
-        '140007' => null,  // Subvention spéciale MINFI (acquisition des ascenseurs)
-        '140008' => null,  // Subvention spéciale MINEPAT pour acquisition d'un microsco
-        '140009' => 0,  // Subvention spéciale MINSANTE pour acquisition ascenseur
-        '140010' => null,  // Subvention spéciale MINFI (acquisition des générateurs d'h
-        '140011' => null,  // Subvention spéciale MINFI (acquisition des nouveaux équipe
-        '140012' => 0,  // Subvention spéciale MINSANTE (renouvellement des équipements 
-        '140013' => null,  // Subvention spéciale MINEPAT pour acquisition des équipemen
-        '143110' => 130000000,  // Dons et legs destinés à l'Investissement
-        '143111' => null,  // Don Matériel de Chirugie cardiaque
-        '151001' => null,  // Emprunt à LMT auprès de Atlantique Bank Cameroon
-        '151002' => null,  // Emprunt à MT auprès d'Union Bank of Cameroon
-        '151003' => 0,  // Emprunt à LMT auprès de BGFI Bank
-        '701000' => 1600000000,  // Ventes des produits pharmaceutiques
+        '112000' => 0,  // Fonds de réserve au fonctionnement
+        '701000' => 1200000000,  // Ventes des produits pharmaceutiques
         '722200' => 100000000,  // Produits hospitalisation VVIP (Haut Standing)
-        '722201' => 150000000,  // Produits hospitalisation VIP (CIBA)
-        '722300' => 12000000,  // Produits de restauration (Self service)
-        '722400' => 5000000,  // Produits d'Ambulances
-        '722500' => 600000000,  // Produits de Thanatopraxie
-        '722502' => 11000000,  // Produits de crémation
-        '723100' => 1000000000,  // Produits de Laboratoire
-        '723101' => 325000000,  // Produits de Cardiologie
-        '723102' => 100000000,  // Produits de gastro entérologie
-        '723103' => 500000,  // Produits cartes patients perdues
-        '723104' => 3500000,  // Produits de psychiatrie
-        '723105' => 25000000,  // Produits d'endocrinologie
+        '722201' => 50000000,  // Produits hospitalisation VIP (CIBA)
+        '722300' => 0,  // Produits de restauration (Self Service)
+        '722400' => 7000000,  // Produits d'Ambulances
+        '722500' => 700000000,  // Produits de Thanatopraxie
+        '722502' => 10000000,  // Produits de crémation
+        '723100' => 800000000,  // Produits de Laboratoire
+        '723101' => 350000000,  // Produits de Cardiologie
+        '723102' => 125000000,  // Produits de gastro entérologie
+        '723103' => null,  // Produits cartes patients perdues
+        '723104' => 3000000,  // Produits de psychiatrie
+        '723105' => 40000000,  // Produits d'endocrinologie
         '723106' => 50000000,  // Produits de maladies infectieuses
         '723107' => 15000000,  // Produits de rhumatologie
-        '723108' => 5000000,  // Produits de Pneumologie
-        '723109' => 15000000,  // Produits de dermatologie
+        '723108' => 15000000,  // Produits de Pneumologie
+        '723109' => 10000000,  // Produits de dermatologie
         '723110' => 20000000,  // Produits de Radiologie Interventionnelle
-        '723111' => 1300000000,  // Produits d'Imagerie
-        '723112' => 60000000,  // Produits de chirurgie cardiaque
-        '723114' => 10000000,  // Produits de Chirurgie Cardique: convention avec SHISSONG
-        '723115' => 40000000,  // Produits d'Urologie
+        '723111' => 1300000000,  // Produits d'imagerie
+        '723112' => 60000000,  // Produits de Chirurgie Cardiaque
+        '723114' => null,  // Produits de Chirurgie Cardiaque: convention avec SHISSONG
+        '723115' => 50000000,  // Produits d'Urologie
         '723116' => 50000000,  // Produits d'Ophtalmologie
         '723117' => 200000000,  // Produits des Urgences
-        '723118' => 50000000,  // Produits d'ORL
-        '723119' => 35000000,  // Produits de Physiothérapie
-        '723120' => 140000000,  // Produits de Neurochirurgie
-        '723121' => 85000000,  // Produits d'Orthopedie et Traumatologie
-        '723122' => 75000000,  // Produits de Chirurgie Générale et Vicérale
-        '723123' => 30000000,  // Produits d'Anatomo-pathologie
-        '723124' => 60000000,  // Produits de Pédiatrie et néonatalogie
+        '723118' => 55000000,  // Produits d'ORL
+        '723119' => 40000000,  // Produits de Physiothérapie
+        '723120' => 100000000,  // Produits de Neurochirurgie
+        '723121' => 100000000,  // Produits d'Orthopédie et Traumatologie
+        '723122' => 175000000,  // Produits de Chirurgie Générale et Viscérale
+        '723123' => 45000000,  // Produits d'Anatomo-pathologie
+        '723124' => 75000000,  // Produits de Pédiatrie et néonatalogie
         '723125' => 170000000,  // Produits de Médecine Générale
-        '723127' => 240000000,  // Produits de Néphrologie
-        '723128' => 200000000,  // Produits d'Oncologie
-        '723129' => 200000000,  // Produits du Programme CAFIP
-        '723130' => null,  // Produits de Radiothérapie
-        '723131' => 25000000,  // Produits de Stomatologie
-        '723132' => 83500000,  // Produits d'Anesthésie
-        '723133' => 150000000,  // Produits de Réanimation
-        '723134' => 83500000,  // Produits de Gynécologie-Obstétrique
-        '723136' => 60000000,  // Produits de Neurologie
-        '723137' => 30000000,  // Produits de Transplantation rénale
-        '723138' => 160000000,  // Produits issus des carnets et dossiers médicaux
-        '723900' => 6000000,  // Produits de formation et recherche
-        '723901' => 15000000,  // Produits de Stérilisation
-        '723902' => 5000000,  // Soins à domicile
-        '723903' => 50000000,  // Produits de d'hémathologie
-        '723904' => 50000000,  // Produits des actes infirmiers
-        '723905' => 50000000,  // Produits de médecine légale
-        '724100' => 15000000,  // Produits des loyers
-        '724500' => 850000000,  // Produits hotel sanitaire
-        '731200' => 1600000000,  // Subvention de fonctionnement versée par l'Etat
-        '731201' => null,  // Subvention MINFI pour la transplantation rénale
-        '731202' => null,  // Subvention MINFI pour la prise en charge de la dette relat
+        '723127' => 10000000,  // Produits de Néphrologie
+        '723128' => 150000000,  // Produits d'Oncologie
+        '723129' => 50000000,  // Produits du Programme CAFIP
+        '723130' => 0,  // Produits de Radiothérapie
+        '723131' => 30000000,  // Produits de Stomatologie
+        '723132' => 120000000,  // Produits d'Anesthésie
+        '723133' => 175000000,  // Produits de Réanimation
+        '723134' => 100000000,  // Produits de Gynécologie-Obstétrique
+        '723136' => 70000000,  // Produits de Neurologie
+        '723137' => 40000000,  // Produits de Transplantation rénale
+        '723138' => 20000000,  // Produits issus des carnets et dossiers médicaux
+        '723900' => 8000000,  // Produits de formation et de recherche
+        '723901' => 10000000,  // Produits de Stérilisation
+        '723902' => null,  // Soins à domicile
+        '723903' => 10000000,  // Produits d'hémathologie
+        '723904' => 200000000,  // Produits des actes infirmiers
+        '723905' => 5000000,  // Produits de médecine légale
+        '724100' => 20000000,  // Produits loyers — inconnu de toute nomenclature, nommé sans ligne
+        '724500' => 750000000,  // Produits hotel sanitaire — inconnu de toute nomenclature, nommé sans ligne
+        '123901' => 0,  // Produits de Stérilisation (rubrique reprise du bloc 723)
+        '140001' => 0,  // Subvention Spéciale (paiement arriérés acquisition de générateurs de dia
+        '140002' => 0,  // Subvention Spéciale pour construction d'un forage à l'HGY (MINEPAT)
+        '140003' => 0,  // Subvention spéciale MINSANTE
+        '140004' => 0,  // Subvention Spéciale MINEPAT pour acquisition ascenseur
+        '140005' => 0,  // Subvention spéciale MINSANTE pour aménagement et réfection des bâtiment
+        '140006' => 0,  // Subvention spéciale MINSANTE pour l'acquisition des équipements de Chiru
+        '140007' => 0,  // Subvention spéciale MINFI (l'acquisition des ascenseurs)
+        '140008' => 0,  // Subvention Spéciale MINEPAT pour acquisition d'un microscope opératoire
+        '140009' => 0,  // Subvention spéciale MINSANTE pour acquisition ascenseur
+        '140010' => 0,  // Subvention spéciale MINFI (acquisition des générateurs d'hémodialyse)
+        '140011' => 0,  // SUBVENTION SPECIALE MINFI (ACQUISITION DES NOUVEAUX EQUIPEMENTS DE STOMO
+        '140012' => 0,  // Subvention speciale MINFI (Renouvellement des equipements de dialyse)
+        '140013' => 182898775,  // Subvention spéciale MINEPAT pour aquisition des équipements médicaux
+        '143110' => 130000000,  // Dons et legs destinés à l'investissement
+        '143111' => 0,  // Don matériel de Chirurgie cardiaque
+        '151001' => 0,  // Emprunt à LMT auprès de Atlantique Bank Cameroon
+        '151002' => 0,  // Emprunt à MT auprès d'Union Bank of Cameroon
+        '151003' => 0,  // Emprunt bancaire
+        '731200' => 3000000000,  // Subvention de fonctionnement versés par l'Etat
+        '731201' => 0,  // Subvention MINFI pour la transplantation rénale
+        '731202' => 0,  // Subvention MINFI pour la prise en charge de la dette relative aux impayé
         '731203' => 500000000,  // Subvention de Chimiothérapie (MINFI)
-        '731204' => null,  // Subvention de Radiothérapie (MINSANTE)
-        '731205' => null,  // Subvention spéciale MINSANTE pour la réparation et mise en
-        '731206' => 1300000000,  // Subvention de Dialyse
-        '731207' => null,  // Subvention Spéciale de l'Etat
-        '749001' => 50000000,  // Dons et legs reçus destinés au fonctionnement
-        '749002' => 20000000,  // Dons et legs reçus de l'ONG MAX FUNDATION
+        '731204' => 0,  // Subvention de Radiothérapie (MINSANTE)
+        '731205' => 0,  // Subvention spéciale MINSANTE pour la réparation et mise en fonctionnemen
+        '731206' => 900000000,  // Subvention de Dialyse — case stockée en TEXTE au document
+        '731207' => 658665036,  // Subvention speciale de l'etat pour l'ophtalmologie — ligne r115, r114 vide
+        '749001' => 50000000,  // Dons legs reçus destinés au fonctionnement
+        '749002' => null,  // Dons et legs reçus de l'ONG MAX FUNDATION
         '749005' => 350000000,  // Créances à recouvrer (Tiers payant et autres)
-        '749006' => null,  // Créances à recouvrer (Prise en charge médicale de M. Jean 
-        '779001' => 656989438,  // Report Pharmacie
-        '779002' => null,  // Report bancaire (Trésor)
+        '749006' => null,  // Créances a recouvrer (Prise en charge médicale de M. Jean Paul AKONO)
+        '779001' => null,  // Report Pharmacie
+        '779002' => 0,  // Report bancaire (Trésor)
     ];
 
     public function run(): void
@@ -516,7 +529,8 @@ class Previsions2027ClasseurSeeder extends Seeder
                 'budget_id' => $classeur->id,
                 'nomenclature_id' => $nomenclatureId,
                 'budget_initial' => $montant,
-                'observations' => "Ouverte d'après COLLECTIF_2026_CB-2026-004 (feuille DEPENSES, colonne K"
+                'observations' => "Ouverte d'après COLLECTIF_2026_2025-2027_CB-2026-004_20261205_181449"
+                    . " (feuille DEPENSES, colonne I"
                     . " « Prévisions {$exercice->annee} ») — le classeur {$exercice->annee} ne la listait pas.",
             ]);
 
@@ -542,7 +556,7 @@ class Previsions2027ClasseurSeeder extends Seeder
         foreach (['depense', 'recette'] as $type) {
             $config = $this->config($type);
 
-            foreach ([[$exercice, 'cible', 'réécrire'], [$reference, 'source', 'lire']] as [$ex, $role, $verbe]) {
+            foreach ([[$exercice, 'cible', 'écrire'], [$reference, 'source', 'écrire']] as [$ex, $role, $verbe]) {
                 $classeurs = $config['classeur']::where('exercice_id', $ex->id)->orderBy('id')->get();
 
                 if ($classeurs->isEmpty()) {

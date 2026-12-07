@@ -3,6 +3,7 @@
 namespace App\Filament\Budget\Resources\ExerciceResource\Pages;
 
 use App\Filament\Budget\Resources\ExerciceResource;
+use App\Models\Exercice;
 use Filament\Actions;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Infolists\Infolist;
@@ -14,139 +15,191 @@ class ViewExercice extends ViewRecord
 
     protected function getHeaderActions(): array
     {
-        return [
-            Actions\EditAction::make(),
+        // #167 — la fiche suit le catalogue, comme la liste : mêmes libellés, mêmes permissions, mêmes
+        // phrases. Elle proposait « Clôturer » à un compte sans `cloturer_exercice`, ignorait
+        // « Refermer l'année » et « Définir comme année de référence », et recalculait les statistiques
+        // sans porte ni confirmation.
+        $de = $this->record->statut;
+        $actions = [Actions\EditAction::make()];
 
-            // Action : Activer (page non routée — voir ExerciceResource::getPages)
-            Actions\Action::make('activer')
-                ->label('Activer')
-                ->icon('heroicon-o-check-circle')
-                ->color('success')
-                ->visible(fn() => $this->record->estAdopte())
-                ->requiresConfirmation()
-                ->action(function () {
-                    $this->record->activer(auth()->user());
-                    $this->redirect(static::getResource()::getUrl('view', ['record' => $this->record]));
-                }),
+        foreach (Exercice::TRANSITIONS[$de] ?? [] as $transition) {
+            $methode = $transition['methode'];
+            [$icone, $couleur] = ExerciceResource::habillage($methode);
 
-            // Action : Clôturer
-            Actions\Action::make('cloturer')
-                ->label('Clôturer cet exercice')
-                ->icon('heroicon-o-lock-closed')
-                ->color('warning')
-                ->visible(fn() => $this->record->estOuvert())
-                ->requiresConfirmation()
-                ->modalHeading('Clôturer l\'exercice ' . $this->record->annee)
-                ->modalDescription(function () {
-                    $service = app(\App\Services\ValidationExerciceService::class);
-                    $validation = $service->validerCloture($this->record);
+            $action = Actions\Action::make($methode)
+                ->label($transition['libelle'])
+                ->icon($icone)
+                ->color($couleur)
+                ->authorize($transition['permission'])
+                ->requiresConfirmation();
 
-                    $description = "";
+            if ($methode === 'cloturer') {
+                // Écrite à part, comme dans la liste : sa modale porte la pré-validation du service.
+                $actions[] = $action
+                    ->modalHeading('Clôturer l\'exercice ' . $this->record->annee)
+                    ->modalDescription(function () {
+                        $service = app(\App\Services\ValidationExerciceService::class);
+                        $validation = $service->validerCloture($this->record);
 
-                    // Erreurs
-                    if (!empty($validation['erreurs'])) {
-                        $description .= "### ❌ Erreurs bloquantes\n\n";
-                        foreach ($validation['erreurs'] as $erreur) {
-                            $description .= "- {$erreur}\n";
+                        $description = "";
+
+                        // Erreurs
+                        if (!empty($validation['erreurs'])) {
+                            $description .= "### ❌ Erreurs bloquantes\n\n";
+                            foreach ($validation['erreurs'] as $erreur) {
+                                $description .= "- {$erreur}\n";
+                            }
+                            $description .= "\n";
+                        }
+
+                        // Avertissements
+                        if (!empty($validation['avertissements'])) {
+                            $description .= "### ⚠️ Avertissements\n\n";
+                            foreach ($validation['avertissements'] as $avert) {
+                                $description .= "- {$avert}\n";
+                            }
+                            $description .= "\n";
+                        }
+
+                        // Informations
+                        $description .= "### 📊 Informations\n\n";
+                        foreach ($validation['infos'] as $info) {
+                            $description .= "- {$info}\n";
                         }
                         $description .= "\n";
-                    }
 
-                    // Avertissements
-                    if (!empty($validation['avertissements'])) {
-                        $description .= "### ⚠️ Avertissements\n\n";
-                        foreach ($validation['avertissements'] as $avert) {
-                            $description .= "- {$avert}\n";
+                        // Statistiques budgétaires
+                        if (isset($validation['stats'])) {
+                            $stats = $validation['stats'];
+                            $description .= "### 💰 Budget\n\n";
+                            $description .= "- **Total** : " . number_format($stats['budget_total'], 0, ',', ' ') . " FCFA\n";
+                            $description .= "- **Engagé** : " . number_format($stats['engage_total'], 0, ',', ' ') . " FCFA\n";
+                            $description .= "- **Disponible** : " . number_format($stats['disponible'], 0, ',', ' ') . " FCFA\n";
+                            $description .= "- **Taux d'exécution** : " . number_format($stats['taux_execution'], 2) . "%\n\n";
                         }
-                        $description .= "\n";
-                    }
 
-                    // Informations
-                    $description .= "### 📊 Informations\n\n";
-                    foreach ($validation['infos'] as $info) {
-                        $description .= "- {$info}\n";
-                    }
-                    $description .= "\n";
+                        if ($validation['valid']) {
+                            $description .= "---\n\n";
+                            $description .= "✅ **L'exercice peut être clôturé.**\n\n";
+                            $description .= "⚠️ **ATTENTION** : Une fois clôturé, l'exercice ne pourra plus être modifié (sauf par un super admin).";
+                        } else {
+                            $description .= "---\n\n";
+                            $description .= "❌ **L'exercice ne peut PAS être clôturé. Corrigez les erreurs ci-dessus.**";
+                        }
 
-                    // Statistiques budgétaires
-                    if (isset($validation['stats'])) {
-                        $stats = $validation['stats'];
-                        $description .= "### 💰 Budget\n\n";
-                        $description .= "- **Total** : " . number_format($stats['budget_total'], 0, ',', ' ') . " FCFA\n";
-                        $description .= "- **Engagé** : " . number_format($stats['engage_total'], 0, ',', ' ') . " FCFA\n";
-                        $description .= "- **Disponible** : " . number_format($stats['disponible'], 0, ',', ' ') . " FCFA\n";
-                        $description .= "- **Taux d'exécution** : " . number_format($stats['taux_execution'], 2) . "%\n\n";
-                    }
+                        return new \Illuminate\Support\HtmlString(
+                            \Illuminate\Support\Str::markdown($description)
+                        );
+                    })
+                    ->modalSubmitActionLabel('Clôturer définitivement')
+                    ->modalCancelActionLabel('Annuler')
+                    ->modalWidth('3xl')
+                    ->disabled(function () {
+                        $service = app(\App\Services\ValidationExerciceService::class);
+                        $validation = $service->validerCloture($this->record);
+                        return !$validation['valid'];
+                    })
+                    ->action(function () {
+                        try {
+                            $this->record->mettreAJourStatistiques();
+                            $this->record->cloturer(auth()->user());
 
-                    if ($validation['valid']) {
-                        $description .= "---\n\n";
-                        $description .= "✅ **L'exercice peut être clôturé.**\n\n";
-                        $description .= "⚠️ **ATTENTION** : Une fois clôturé, l'exercice ne pourra plus être modifié (sauf par un super admin).";
-                    } else {
-                        $description .= "---\n\n";
-                        $description .= "❌ **L'exercice ne peut PAS être clôturé. Corrigez les erreurs ci-dessus.**";
-                    }
+                            \Filament\Notifications\Notification::make()
+                                ->title('Exercice clôturé avec succès')
+                                ->success()
+                                ->body("L'exercice {$this->record->annee} a été clôturé. Il ne peut plus être modifié.")
+                                ->duration(5000)
+                                ->send();
 
-                    return new \Illuminate\Support\HtmlString(
-                        \Illuminate\Support\Str::markdown($description)
-                    );
-                })
-                ->modalSubmitActionLabel('Clôturer définitivement')
-                ->modalCancelActionLabel('Annuler')
-                ->modalWidth('3xl')
-                ->disabled(function () {
-                    $service = app(\App\Services\ValidationExerciceService::class);
-                    $validation = $service->validerCloture($this->record);
-                    return !$validation['valid'];
-                })
-                ->action(function () {
+                            $this->redirect(static::getResource()::getUrl('index'));
+                        } catch (\Exception $e) {
+                            \Filament\Notifications\Notification::make()
+                                ->title('Erreur lors de la clôture')
+                                ->danger()
+                                ->body($e->getMessage())
+                                ->send();
+                        }
+                    });
+
+                continue;
+            }
+
+            $actions[] = $action
+                ->modalHeading($transition['libelle'])
+                ->modalDescription(fn () => ExerciceResource::phraseTransition($methode, $de, $transition, $this->record))
+                ->action(function () use ($methode) {
                     try {
-                        // Mettre à jour les statistiques
-                        $this->record->mettreAJourStatistiques();
-
-                        // Clôturer
-                        $this->record->cloturer(auth()->user());
+                        $this->record->{$methode}(auth()->user());
+                        $this->record->refresh();
 
                         \Filament\Notifications\Notification::make()
-                            ->title('Exercice clôturé avec succès')
+                            ->title("Exercice {$this->record->annee}")
                             ->success()
-                            ->body("L'exercice {$this->record->annee} a été clôturé. Il ne peut plus être modifié.")
-                            ->duration(5000)
+                            ->body($this->record->getBadgeStatut())
                             ->send();
-
-                        // Rediriger vers la liste
-                        $this->redirect(static::getResource()::getUrl('index'));
                     } catch (\Exception $e) {
                         \Filament\Notifications\Notification::make()
-                            ->title('Erreur lors de la clôture')
+                            ->title('Transition refusée')
                             ->danger()
                             ->body($e->getMessage())
                             ->send();
                     }
-                }),
 
-            // Action : Archiver
-            Actions\Action::make('archiver')
-                ->label('Archiver')
-                ->icon('heroicon-o-archive-box')
-                ->color('danger')
-                ->visible(fn() => $this->record->estCloture())
-                ->requiresConfirmation()
-                ->action(function () {
-                    $this->record->archiver(auth()->user());
-                    $this->redirect(static::getResource()::getUrl('view', ['record' => $this->record]));
-                }),
+                    // La fiche n'est pas routée (ExerciceResource::getPages) : `getUrl('view')` lèverait
+                    // une RouteNotFoundException sur chaque bouton, donc on rouvre la fiche d'édition.
+                    $this->redirect(static::getResource()::getUrl('edit', ['record' => $this->record]));
+                });
+        }
 
-            // Action : Statistiques
-            Actions\Action::make('statistiques')
-                ->label('Mettre à jour statistiques')
-                ->icon('heroicon-o-arrow-path')
-                ->color('info')
-                ->action(function () {
-                    $this->record->mettreAJourStatistiques();
-                    $this->redirect(static::getResource()::getUrl('view', ['record' => $this->record]));
-                }),
-        ];
+        // #167 — la COURONNE seule : la colonne `actif` se déplace sans faire avancer l'exercice, elle
+        // n'est donc pas dans TRANSITIONS. Sur une année ouverte, la fiche doit pouvoir la poser comme
+        // la liste.
+        $actions[] = Actions\Action::make(Exercice::ACTION_COURONNE['methode'])
+            ->label(Exercice::ACTION_COURONNE['libelle'])
+            ->icon('heroicon-o-star')
+            ->color('warning')
+            ->visible(fn() => $this->record->estOuvert())
+            ->authorize(Exercice::ACTION_COURONNE['permission'])
+            ->requiresConfirmation()
+            ->modalHeading(Exercice::ACTION_COURONNE['libelle'])
+            ->modalDescription(fn () => new \Illuminate\Support\HtmlString(
+                \Illuminate\Support\Str::markdown(ExerciceResource::phraseCouronne($this->record))
+            ))
+            ->action(function () {
+                try {
+                    $this->record->definirReferentiel(auth()->user());
+                    $this->record->refresh();
+
+                    \Filament\Notifications\Notification::make()
+                        ->title("Exercice {$this->record->annee}")
+                        ->success()
+                        ->body('Année de référence (couronne posée).')
+                        ->send();
+                } catch (\Exception $e) {
+                    \Filament\Notifications\Notification::make()
+                        ->title('Couronne refusée')
+                        ->danger()
+                        ->body($e->getMessage())
+                        ->send();
+                }
+
+                $this->redirect(static::getResource()::getUrl('edit', ['record' => $this->record]));
+            });
+
+        // Action : Statistiques — une écriture : elle prend `update_exercice` et se confirme.
+        $actions[] = Actions\Action::make('statistiques')
+            ->label('Mettre à jour statistiques')
+            ->icon('heroicon-o-arrow-path')
+            ->color('info')
+            ->authorize('update_exercice')
+            ->requiresConfirmation()
+            ->modalHeading('Recalculer les statistiques de l\'exercice ' . $this->record->annee)
+            ->action(function () {
+                $this->record->mettreAJourStatistiques();
+                $this->redirect(static::getResource()::getUrl('edit', ['record' => $this->record]));
+            });
+
+        return $actions;
     }
 
     public function infolist(Infolist $infolist): Infolist
