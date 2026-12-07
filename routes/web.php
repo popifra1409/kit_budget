@@ -38,6 +38,13 @@ Route::middleware(['web', 'auth'])->group(function () {
     ])->name('locale.set')
         ->where('locale', 'fr|en');
 
+    // #159 — exercice de travail (session de l'agent, aucun statut d'exercice changé)
+    Route::get('/exercice-travail/{exercice}', [\App\Http\Controllers\ExerciceTravailController::class, 'choisir'])
+        ->name('exercice-travail.choisir');
+
+    Route::get('/exercice-travail', [\App\Http\Controllers\ExerciceTravailController::class, 'revenir'])
+        ->name('exercice-travail.revenir');
+
     // ── Cadre Logique ─────────────────────────────────────────
     Route::get('/cadre-logique/telecharger', [CadreLogiqueController::class, 'telecharger'])
         ->name('cadre-logique.telecharger');

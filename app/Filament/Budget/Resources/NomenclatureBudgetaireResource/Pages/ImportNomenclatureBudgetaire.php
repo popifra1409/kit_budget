@@ -95,6 +95,22 @@ class ImportNomenclatureBudgetaire extends Page
 
     public function import()
     {
+        // #159 — la porte AVANT la lecture du formulaire : `getState()` valide le fichier et la
+        // feuille, donc un refus posé après ne serait vu qu'avec un classeur déjà choisi. Or cet
+        // import ne poste AUCUN `exercice_id` : le champ « Exercice » de la fenêtre ne fabrique que
+        // la `date_debut_validite`. Les lignes atterrissent dans l'exercice de travail
+        // (`HasExercice::creating`) — c'est lui qui porte la porte.
+        if (($motif = \App\Models\Exercice::motifSaisieRefusee()) !== null) {
+            Notification::make()
+                ->title('Exercice verrouillé')
+                ->warning()
+                ->persistent()
+                ->body($motif)
+                ->send();
+
+            return;
+        }
+
         $data = $this->form->getState();
 
         try {

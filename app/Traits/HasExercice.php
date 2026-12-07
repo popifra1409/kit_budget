@@ -13,17 +13,19 @@ trait HasExercice
      */
     protected static function bootHasExercice(): void
     {
-        // Lors de la création, assigner automatiquement l'exercice actif
+        // Lors de la création, assigner l'exercice de travail : le choix du bandeau, sinon l'exercice
+        // lancé. Prendre systématiquement la couronne enverrait une tâche créée pendant qu'on prépare
+        // 2027 dans l'année 2026 affichée à l'écran.
         static::creating(function ($model) {
             if (!$model->exercice_id) {
-                $exerciceActif = Exercice::getActif();
-                if ($exerciceActif) {
-                    $model->exercice_id = $exerciceActif->id;
+                $exercice = Exercice::exerciceDeTravail();
+                if ($exercice) {
+                    $model->exercice_id = $exercice->id;
                 }
             }
         });
 
-        // Global scope : filtrer automatiquement par exercice actif (si activé)
+        // Global scope : filtrer automatiquement par exercice de travail (si activé)
         if (config('app.filter_by_exercice', true)) {
             static::addGlobalScope('exercice', function (Builder $builder) {
                 // Ne pas appliquer le scope si on est dans une commande de migration/seed
@@ -31,17 +33,9 @@ trait HasExercice
                     return;
                 }
 
-                // Si un exercice spécifique est sélectionné en session
-                $exerciceId = session('exercice_id');
-                if ($exerciceId) {
+                // `exerciceDeTravail()` lit la session en premier, puis retombe sur l'exercice lancé
+                if ($exerciceId = Exercice::idExerciceDeTravail()) {
                     $builder->where(static::getExerciceColumn(), $exerciceId);
-                    return;
-                }
-
-                // Sinon, filtrer par exercice actif
-                $exerciceActif = Exercice::getActif();
-                if ($exerciceActif) {
-                    $builder->where(static::getExerciceColumn(), $exerciceActif->id);
                 }
             });
         }

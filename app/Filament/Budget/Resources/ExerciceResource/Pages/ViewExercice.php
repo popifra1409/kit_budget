@@ -34,7 +34,7 @@ class ViewExercice extends ViewRecord
                 ->label('Clôturer cet exercice')
                 ->icon('heroicon-o-lock-closed')
                 ->color('warning')
-                ->visible(fn() => $this->record->estActif())
+                ->visible(fn() => $this->record->estOuvert())
                 ->requiresConfirmation()
                 ->modalHeading('Clôturer l\'exercice ' . $this->record->annee)
                 ->modalDescription(function () {
@@ -170,7 +170,8 @@ class ViewExercice extends ViewRecord
                                     ->formatStateUsing(fn($record) => $record->getBadgeStatut()),
 
                                 Components\IconEntry::make('actif')
-                                    ->label('Actif')
+                                    // #167 — la colonne `actif` n'est pas le statut : c'est la couronne.
+                                    ->label('Année de référence (couronne)')
                                     ->boolean()
                                     ->size('lg'),
                             ]),

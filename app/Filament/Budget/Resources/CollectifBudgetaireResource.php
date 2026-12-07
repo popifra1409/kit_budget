@@ -98,7 +98,7 @@ class CollectifBudgetaireResource extends Resource
                             ->required()
                             ->searchable()
                             ->preload()
-                            ->default(fn() => Exercice::getActif()?->id),
+                            ->default(fn() => Exercice::exerciceDeTravail()?->id ?? Exercice::getActif()?->id),
 
                         Forms\Components\TextInput::make('numero')
                             ->label('Numéro')

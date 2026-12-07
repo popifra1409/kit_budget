@@ -9,25 +9,33 @@ use App\Models\Tache;
 use Illuminate\Support\Collection;
 
 /**
- * Concordance entre la programmation (AE/CP des sous-tâches) et le budget (dotation des lignes).
- * Règle : pour chaque compte, Σ CP des sous-tâches = dotation de la ligne budgétaire.
- * Le rapprochement se fait par CODE de compte (robuste à la reconduction de la nomenclature).
+ * Concordance entre la programmation (AE/CP des tâches porteuses) et le budget (dotation des lignes).
+ * Règle #159 : pour chaque compte, Σ AE des tâches porteuses = DOTATION INITIALE de la ligne — c'est la
+ * ligne qui suit les tâches, par `ConcordanceLigneService`. Le rapprochement se fait par CODE de compte
+ * (robuste à la reconduction de la nomenclature, #137).
  *
  * Statuts :
- *  - concordant : écart < 1 FCFA avec la dotation ACTUALISÉE (collectifs et virements compris) ;
- *  - ecart      : écart avec la dotation actualisée (rattrapage : php artisan budget:synchroniser-taches) ;
- *  - sans_tache : ligne budgétaire sans aucune sous-tâche (crédits non programmés) ;
- *  - sans_ligne : sous-tâches dont le compte n'a pas de ligne dans ce budget.
+ *  - concordant : |Σ AE − dotation initiale| < 1 FCFA ;
+ *  - ecart      : les deux ne se rejoignent pas — `php artisan budget:aligner-lignes` dit qui les sépare
+ *                 (budget voté, ligne issue d'un collectif, ligne engagée plus haut que la programmation) ;
+ *  - sans_tache : ligne budgétaire sans aucune tâche (crédit ouvert hors programmation) ;
+ *  - sans_ligne : tâches dont le compte n'a pas de ligne dans ce budget.
+ *
+ * Deux axes restent affichés sans changer le statut, parce qu'ils sont normaux :
+ *  - `ae_differe_cp` : une opération pluriannuelle a des AE ≠ CP (#159 ②) ;
+ *  - `surcredit` : la dotation ACTUALISÉE s'est écartée de l'initiale (collectif ou virement) — l'écart
+ *    entre Σ AE et la dotation actualisée est le reliquat que la règle ne peut plus résorber, il se lit.
  */
 class ConcordanceAeCpService
 {
     public function analyser(Budget $budget): Collection
     {
         $lignes = LigneBudgetaire::withoutGlobalScope('exercice')
+            ->whereNull('deleted_at')
             ->where('budget_id', $budget->id)
             ->with('nomenclature')
             ->get()
-            ->keyBy(fn($l) => $l->nomenclature?->code);
+            ->keyBy(fn($l) => trim((string) $l->nomenclature?->code));
 
         $sousTaches = Tache::withoutGlobalScope('exercice')
             ->where('exercice_id', $budget->exercice_id)
@@ -35,7 +43,7 @@ class ConcordanceAeCpService
             ->whereNotNull('nomenclature_id')
             ->with('nomenclature')
             ->get()
-            ->groupBy(fn($t) => $t->nomenclature?->code);
+            ->groupBy(fn($t) => trim((string) $t->nomenclature?->code));
 
         $codes = $lignes->keys()->merge($sousTaches->keys())->filter()->unique()->sort()->values();
 
@@ -51,7 +59,7 @@ class ConcordanceAeCpService
             $statut = match (true) {
                 !$ligne                         => 'sans_ligne',
                 $taches->isEmpty()              => 'sans_tache',
-                abs($cp - $actualisee) < 1      => 'concordant',
+                abs($ae - $initiale) < 1        => 'concordant',
                 default                         => 'ecart',
             };
 
@@ -64,9 +72,12 @@ class ConcordanceAeCpService
                 'ae_taches'         => $ae,
                 'cp_taches'         => $cp,
                 'nb_sous_taches'    => $taches->count(),
-                'sous_taches'       => $taches->map(fn($t) => "{$t->code} (CP " . number_format((float) $t->cp, 0, ',', ' ') . ')')->implode(', '),
-                'ecart_initiale'    => round($cp - $initiale, 2),
-                'ecart_actualisee'  => round($cp - $actualisee, 2),
+                'sous_taches'       => $taches->map(fn($t) => "{$t->code} (AE " . number_format((float) $t->ae, 0, ',', ' ') . ')')->implode(', '),
+                // L'axe de la règle #159 : la ligne doit les AE des tâches.
+                'ecart_initiale'    => round($ae - $initiale, 2),
+                // L'axe du reliquat : ce que collectif et virements ont mis entre la ligne et la programmation.
+                'ecart_actualisee'  => round($ae - $actualisee, 2),
+                'surcredit'         => $ligne !== null && abs($actualisee - $initiale) >= 1,
                 'ae_differe_cp'     => abs($ae - $cp) >= 1,
                 'statut'            => $statut,
             ];
@@ -82,6 +93,8 @@ class ConcordanceAeCpService
             'sans_tache'        => $analyse->where('statut', 'sans_tache')->count(),
             'sans_ligne'        => $analyse->where('statut', 'sans_ligne')->count(),
             'multi_taches'      => $analyse->where('nb_sous_taches', '>', 1)->count(),
+            'surcredits'        => $analyse->where('surcredit', true)->count(),
+            'pluriannuels'      => $analyse->where('ae_differe_cp', true)->count(),
             'total_dotation'    => (float) $analyse->sum('dotation_initiale'),
             'total_actualisee'  => (float) $analyse->sum('dotation_actualisee'),
             'total_ae'          => (float) $analyse->sum('ae_taches'),

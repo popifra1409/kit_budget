@@ -27,7 +27,15 @@ class ExerciceSelect
             ->searchable()
             ->preload()
             ->required()
-            ->default(fn() => Exercice::getActif()?->id)
+            // L'exercice de travail, s'il est saisissable dans ce contexte : proposer un exercice clos
+            // comme défaut écrirait une valeur absente de la liste des options.
+            ->default(function () use ($statuts) {
+                $travail = Exercice::exerciceDeTravail();
+
+                return $travail && in_array($travail->statut, $statuts, true)
+                    ? $travail->id
+                    : Exercice::getActif()?->id;
+            })
             ->disabled(
                 fn($record) =>
                 $record && method_exists($record, 'estLectureSeule') && $record->estLectureSeule()

@@ -4,11 +4,11 @@ namespace App\Console\Commands;
 
 use App\Models\Budget;
 use App\Models\Exercice;
-use App\Models\LigneBudgetaire;
 use App\Models\NomenclatureBudgetaire;
 use App\Models\Service;
 use App\Models\SousProgrammeEp;
 use App\Models\Tache;
+use App\Services\Budget\ConcordanceLigneService;
 use App\Services\Planification\CadreLogiqueEtendu;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -19,11 +19,13 @@ use Illuminate\Support\Facades\DB;
  * Le CSV est la saisie de l'agent : une ligne par tâche, avec `code_nomenclature`. Cette commande
  * n'écrit QUE le compte (et, s'ils sont renseignés, délai, guichet, service).
  *
- * Elle n'écrit aucun montant, et c'est voulu : le budget de l'exercice est adopté et
- * `verrouiller_taches_budget_adopte` est vrai, donc le modèle refuse tout AE/CP posé à la main sur
- * une tâche existante (`Tache::saving`). Les montants viennent des lignes du budget, par
- * `budget:synchroniser-taches`, qui répartit l'écart sur les tâches porteuses du même compte. Si
- * le CSV porte une colonne ae ou cp remplie, elle est annoncée « ignorée » — pas appliquée, pas tue.
+ * Elle n'écrit aucun montant, et c'est voulu : la commande ne touche que le compte (et, s'ils sont
+ * renseignés, délai, guichet, service). Depuis #159, le sens de la concordance est inversé : c'est la
+ * LIGNE qui suit les tâches (`ConcordanceLigneService`), donc poser un compte sur une tâche porte
+ * immédiatement `budget_initial` du compte à Σ AE — mais seulement tant que le budget est en
+ * `elaboration`. Budget adopté, la concordance refuse et nomme le refus : la dotation votée ne bouge
+ * que par collectif. Le CSV ne peut donc pas doser un crédit ; s'il porte une colonne ae ou cp
+ * remplie, elle est annoncée « ignorée » — pas appliquée, pas tue.
  *
  * Trois issues par ligne, et le rapport les dit toutes :
  *  - refus : compte inconnu ou ambigu, tâche supprimée, mère déjà dotée de sous-tâches, exercice
@@ -33,14 +35,14 @@ use Illuminate\Support\Facades\DB;
  *  - appliquée : le compte est posé, la tâche sort du hors-crédit de la matrice.
  *
  * Après les écritures et avant le commit, la commande se vérifie elle-même, par sous-programme
- * touché : le hors-crédit a baissé du nombre exact de lignes appliquées, la matrice a gagné ce même
- * nombre de lignes, et les totaux AE/CP n'ont pas bougé d'un centime. Si l'une de ces trois
+ * touché : le hors-crédit a baissé du nombre exact de lignes appliquées, la matrice a gardé sa
+ * structure, et les totaux AE/CP des tâches n'ont pas bougé d'un centime. Si l'une de ces trois
  * promesses manque, tout est rollback — même sans --sans-ecrire.
  *
- * La sortie annonce aussi, pour chaque compte relié, ce que la synchronisation lui donnerait :
- * dotation libre, ou compte déjà dosé où une tâche à CP nul ne recevrait rien (le prorata se fait
- * sur les CP, SynchronisationTachesService:64). C'est le seul endroit où l'agent voit que sa ligne
- * est vraie mais non financée.
+ * La sortie annonce aussi, pour chaque compte relié, ce que la concordance écrirait sur sa ligne :
+ * dotation actuelle → Σ AE projetée, ou le motif qui l'en empêche (budget voté, aucune ligne au
+ * compte, ligne déjà engagée plus haut que la programmation). C'est le seul endroit où l'agent voit
+ * que sa ligne est vraie mais non financée.
  */
 class RelierTachesCreditsCommand extends Command
 {
@@ -117,8 +119,8 @@ class RelierTachesCreditsCommand extends Command
             fn($l) => ($l['ae'] ?? '') !== '' || ($l['cp'] ?? '') !== ''
         )->count();
         if ($ignorees > 0) {
-            $this->warn(sprintf('^colonnes_montants_ignorees=%d — le budget est adopté : les AE/CP '
-                . 'viennent des lignes budgétaires, pas du CSV', $ignorees));
+            $this->warn(sprintf('^colonnes_montants_ignorees=%d — ce fichier relie des comptes, il ne dose '
+                . 'pas : la dotation vient des AE des tâches, pas du CSV', $ignorees));
         }
 
         // Phase 2 : écrire, se vérifier, puis décider de garder ou rendre. Transaction explicite et
@@ -165,10 +167,10 @@ class RelierTachesCreditsCommand extends Command
 
         $this->line(sprintf('^reliees=%d | deja_reliees=%d', $codage, $dejaReliees));
         $this->line('');
-        $this->line('Ouvrir les montants de ces comptes :');
-        $this->line('  php artisan budget:synchroniser-taches            (simulation, sans --appliquer)');
-        $this->line('  php artisan budget:synchroniser-taches --appliquer --force');
-        $this->line('Une ligne qui reste à 0 attend un collectif : la dotation de son compte est déjà prise.');
+        $this->line('Relier un compte écrit déjà sa ligne (#159) : dotation = Σ AE, tant que le budget est en élaboration.');
+        $this->line('  php artisan budget:aligner-lignes            (simulation, sans --appliquer)');
+        $this->line('  php artisan budget:aligner-lignes --appliquer');
+        $this->line('Une ligne qui reste hors de la programmation attend un collectif : son budget est voté, ou ses tâches sont à AE nul.');
 
         return self::SUCCESS;
     }
@@ -382,81 +384,82 @@ class RelierTachesCreditsCommand extends Command
         }
 
         $alertes = [];
-        foreach ($this->repartitions($prets, $exercice) as $cite) {
+        foreach ($this->dotationsApresLiaison($prets, $exercice) as $cite) {
             $table .= "\n" . $cite['ligne'];
-            if ($cite['recevra'] <= 0) $alertes[] = $cite['alerte'];
+            if ($cite['alerte'] !== null) $alertes[] = $cite['alerte'];
         }
 
         return ['table' => $table, 'promesses_manquees' => $promesses, 'alertes' => $alertes];
     }
 
     /**
-     * Ce que `budget:synchroniser-taches` donnerait aux tâches reliées : l'écart du compte
-     * (dotation actualisée − Σ CP des porteuses déjà en place) se répartit au prorata des CP,
-     * donc une tâche à CP nul sur un compte déjà dosé ne recevra rien ; sur un compte dont toutes
-     * les porteuses sont à 0, le partage se fait à parts égales.
+     * Ce que la concordance écrirait sur la ligne de chaque compte relié (#159 : la ligne suit les
+     * tâches, par CODE). La projection est faite sur l'état À la fin de l'import — porteuses déjà en
+     * place + les tâches de ce fichier — puisque c'est l'écriture du compte qui déclenche l'alignement.
+     *
+     * Le compte est rapproché par code, jamais par identifiant de nomenclature : `nomenclature_budgetaire`
+     * porte une copie par exercice (#137), et la ligne du budget peut porter l'autre copie.
      *
      * @param array<int, array> $prets
-     * @return array<int, array{recevra: float, ligne: string, alerte: string}>
+     * @return array<int, array{ligne: string, alerte: ?string}>
      */
-    protected function repartitions(array $prets, Exercice $exercice): array
+    protected function dotationsApresLiaison(array $prets, Exercice $exercice): array
     {
-        $budget = Budget::withoutGlobalScopes()
-            ->where('exercice_id', $exercice->id)->where('statut', 'adopte')->first();
+        $service = app(ConcordanceLigneService::class);
 
-        $parCompte = [];
-        foreach ($prets as $p) $parCompte[$p['compte']->id][] = $p;
+        // Le budget qui serait écrit — en élaboration — à défaut le seul budget de l'exercice, pour que
+        // le rapport nomme la dotation plutôt que de la taire.
+        $budget = Budget::withoutGlobalScopes()->whereNull('deleted_at')
+            ->where('exercice_id', $exercice->id)
+            ->orderByRaw("case when statut = 'elaboration' then 0 else 1 end")
+            ->orderBy('id')
+            ->first();
 
-        $lignes = $budget
-            ? LigneBudgetaire::withoutGlobalScopes()->whereNull('deleted_at')
-                ->where('budget_id', $budget->id)
-                ->whereIn('nomenclature_id', array_keys($parCompte))
-                ->with(['nomenclature', 'budget'])->get()->keyBy('nomenclature_id')
-            : collect();
+        $parCode = [];
+        foreach ($prets as $p) $parCode[trim((string) $p['compte']->code)][] = $p;
 
         $rapport = [];
-        foreach ($parCompte as $compteId => $groupes) {
-            $compte   = $groupes[0]['compte'];
-            $nouvelles = collect($groupes)->map(fn($g) => $g['tache']->id)->all();
+        foreach ($parCode as $code => $groupes) {
+            $compte = $groupes[0]['compte'];
 
-            // get() et non $lignes[$compteId] : un compte sans ligne au budget n'a rien dans la
-            // collection, et lire la clé absente ferait remonter un avertissement en exception.
-            $ligne = $lignes->get($compteId);
-            $dotation = round((float) ($ligne?->getBudgetRectifieReel() ?? 0), 2);
+            $aeEnPlace = round((float) $service->porteuses($exercice->id, $code)->sum('ae'), 2);
+            $aeReliees = round((float) collect($groupes)->sum(fn($g) => (float) $g['tache']->ae), 2);
+            $projetee = round($aeEnPlace + $aeReliees);
 
-            // Les porteuses du compte, telles que la sync les verra : celles des lignes déjà en
-            // place (hors nouvelles reliées), puis toutes, pour le diviseur du partage égal.
-            $deja = Tache::withoutGlobalScopes()->porteusesBudget()->whereNull('taches.deleted_at')
-                ->where('exercice_id', $exercice->id)->where('nomenclature_id', $compteId)
-                ->whereNotIn('id', $nouvelles)->get();
-            $cpDeja   = round((float) $deja->sum('cp'), 2);
-            $porteuses = $deja->count() + count($nouvelles);
-            $ecart    = round($dotation - $cpDeja, 2);
+            $ligne = $budget ? $service->lignesDuCompte($budget, $code)->first() : null;
+            $dotation = round((float) ($ligne?->budget_initial ?? 0), 2);
 
-            // Le motif suit la règle du service : écart nul, ou prorata sur des CP déjà posés,
-            // ou partage égal quand toutes les porteuses sont à zero.
-            $recevra = 0.0;
-            if ($ligne === null) {
-                $motif = 'la sync ne donnera rien — aucune ligne à ce nom au budget de ' . $exercice->annee;
-            } elseif ($dotation <= 0) {
-                $motif = 'la sync ne donnera rien — aucun crédit ouvert à ce compte en ' . $exercice->annee;
-            } elseif ($ecart <= 0) {
-                $motif = 'la sync ne donnera rien — la dotation est déjà prise ('
-                    . number_format($cpDeja, 0, ',', ' ') . ' FCFA de CP)';
-            } elseif ($cpDeja > 0) {
-                $motif = 'la sync ne donnera rien — le partage se fait au prorata des CP déjà posés';
+            $ecrivable = false;
+
+            if (!$budget) {
+                $motif = 'rien ne sera écrit — aucun budget pour l\'exercice ' . $exercice->annee;
+            } elseif (!$ligne) {
+                $motif = 'rien ne sera écrit — aucune ligne d\'imputation au compte ' . $code
+                    . ' dans le budget ' . $budget->code . ' : la règle ne crée pas de crédit';
+            } elseif (!in_array($budget->statut, ConcordanceLigneService::PORTES, true)) {
+                $motif = 'rien ne sera écrit — le budget ' . $budget->code . ' est « ' . $budget->statut
+                    . ' » : sa dotation (' . number_format($dotation, 0, ',', ' ')
+                    . ' FCFA) a été votée, seul un collectif la déplace';
+            } elseif ($projetee < round((float) $ligne->engage)) {
+                $motif = 'refus — la ligne a déjà engagé ' . number_format((float) $ligne->engage, 0, ',', ' ')
+                    . ' FCFA, au-dessus des ' . number_format($projetee, 0, ',', ' ') . ' FCFA programmés';
             } else {
-                $recevra = round($ecart / max(1, $porteuses), 2);
-                $motif = 'la sync donnera ' . number_format($recevra, 0, ',', ' ') . ' FCFA';
+                $ecrivable = true;
+                $motif = 'la dotation passerait de ' . number_format($dotation, 0, ',', ' ') . ' à '
+                    . number_format($projetee, 0, ',', ' ') . ' FCFA (Σ AE des porteuses)';
             }
+
+            $ecart = $projetee - $dotation;
 
             foreach ($groupes as $p) {
                 $rapport[] = [
-                    'recevra' => $recevra,
-                    'ligne'   => sprintf('   %-7s → %-9s dotation %15s écart %15s | %s',
-                        $p['tache']->code, $compte->code, number_format($dotation, 0, ',', ' '),
-                        number_format($ecart, 0, ',', ' '), $motif),
-                    'alerte'  => $p['tache']->code . ' — compte ' . $compte->code . ' : ' . $motif,
+                    'ligne' => sprintf('   %-7s → %-9s AE %15s dotation %15s écart %15s | %s',
+                        $p['tache']->code, $code, number_format($projetee, 0, ',', ' '),
+                        number_format($dotation, 0, ',', ' '), number_format($ecart, 0, ',', ' '), $motif),
+                    // L'alerte est le seul endroit où l'agent voit que sa tâche est reliée à un compte
+                    // dont la ligne ne suivra pas : rien d'alertable quand la concordance peut écrire.
+                    'alerte' => $ecrivable ? null
+                        : $p['tache']->code . ' — compte ' . $compte->code . ' : ' . $motif,
                 ];
             }
         }

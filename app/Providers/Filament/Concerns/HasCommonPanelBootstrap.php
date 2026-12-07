@@ -44,6 +44,10 @@ trait HasCommonPanelBootstrap
                 fn(): HtmlString => $this->renderSwitcher($panelId)
             )
             ->renderHook(
+                PanelsRenderHook::GLOBAL_SEARCH_BEFORE,
+                fn(): HtmlString => $this->renderSelecteurExercice()
+            )
+            ->renderHook(
                 PanelsRenderHook::SIDEBAR_NAV_START,
                 fn(): HtmlString => $this->lienRetourPortail()
             )
@@ -289,5 +293,84 @@ trait HasCommonPanelBootstrap
         $html .= '</div></div>';
 
         return new HtmlString($html);
+    }
+
+    /**
+     * #159 — l'exercice de travail, à côté du switcher de modules.
+     *
+     * Sans ce bouton, le seul exercice ouvert est celui portant `actif = true`, que « Lancer
+     * l'exercice » ne pose qu'après l'adoption au conseil : préparer 2027 obligeait soit à attendre,
+     * soit à écrire dans 2026. Le choix est en session — aucun statut changé, rien à migrer.
+     *
+     * Des liens, pas du Livewire : l'en-tête est rendu par un hook de panel, et une action de
+     * navigation pure survit au cache de composants.
+     */
+    protected function renderSelecteurExercice(): HtmlString
+    {
+        try {
+            if (env('INSTALLATION_MODE', false) || !Schema::hasTable('exercices')) {
+                return new HtmlString('');
+            }
+
+            $travail = \App\Models\Exercice::exerciceDeTravail();
+            $lance   = \App\Models\Exercice::getActif();
+
+            // Les exercices où l'on peut encore travailler (brouillon, préparation, arbitrage,
+            // adopté) ; l'exercice couramment choisi reste affiché même s'il est clos.
+            $exercices = \App\Models\Exercice::whereNotIn('statut', \App\Models\Exercice::CLOTURES)
+                ->orderByDesc('annee')
+                ->limit(6)
+                ->get();
+
+            if ($travail && !$exercices->contains('id', $travail->id)) {
+                $exercices->prepend($travail);
+            }
+
+            if ($exercices->isEmpty()) {
+                return new HtmlString('');
+            }
+        } catch (\Throwable $e) {
+            // Un panel qui échoue au boot tue l'administration entière
+            return new HtmlString('');
+        }
+
+        $html = '<div class="flex items-center gap-1 me-2 px-2 py-1 rounded-xl '
+            . 'bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">';
+
+        $html .= '<span class="hidden xl:inline text-[0.65rem] font-medium uppercase tracking-wide '
+            . 'text-gray-400 dark:text-gray-500 me-1">Exercice</span>';
+
+        foreach ($exercices as $exercice) {
+            $isActive = $travail && $travail->id === $exercice->id;
+            $libelle  = $exercice->annee . ' · ' . $exercice->getBadgeStatut();
+
+            $class = $isActive
+                ? 'bg-white dark:bg-gray-700 shadow-sm font-semibold text-gray-900 dark:text-white'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-white/60 dark:hover:bg-gray-700/60';
+
+            $href = $isActive ? '#' : e(route('exercice-travail.choisir', $exercice));
+
+            $html .= '<a href="' . $href . '"
+                         title="' . e($isActive ? 'Exercice de travail — ' . $libelle : 'Travailler sur ' . $libelle) . '"
+                         class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs transition-all ' . $class . '">'
+                . e($exercice->annee)
+                . '<span class="hidden lg:inline">' . e($exercice->getBadgeStatut()) . '</span>'
+                . '</a>';
+        }
+
+        if ($travail && (!$lance || $lance->id !== $travail->id)) {
+            $html .= '<a href="' . e(route('exercice-travail.revenir')) . '"
+                         title="Ne plus filtrer sur cet exercice : revenir à l\'exercice lancé"
+                         class="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-gray-400 dark:text-gray-500
+                                hover:text-gray-700 dark:hover:text-gray-200 transition">
+                          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M3 10h10a8 8 0 018 8v3M3 10l6-6M3 10l6 6"/>
+                          </svg>
+                          <span class="hidden lg:inline">' . e(($lance?->annee ?? 'lancé') . ' (lancé)') . '</span>
+                      </a>';
+        }
+
+        return new HtmlString($html . '</div>');
     }
 }

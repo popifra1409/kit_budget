@@ -154,7 +154,11 @@ class TachesRelationManager extends RelationManager
             ])
             ->headerActions([
                 Tables\Actions\CreateAction::make()
-                    ->visible(fn() => auth()->user()->can('create_activite_planification') || auth()->user()->hasRole(['super_admin', 'admin'])),
+                    ->visible(fn() => auth()->user()->can('create_activite_planification') || auth()->user()->hasRole(['super_admin', 'admin']))
+                    // #159 — la sous-tâche naît dans l'exercice de travail : porte identique à la
+                    // page « Créer une tâche », mais le bouton reste visible pour que le motif s'affiche.
+                    ->disabled(fn(): bool => \App\Models\Exercice::motifSaisieRefusee() !== null)
+                    ->tooltip(fn(): ?string => \App\Models\Exercice::motifSaisieRefusee()),
             ])
             ->actions([
                 Tables\Actions\ActionGroup::make([

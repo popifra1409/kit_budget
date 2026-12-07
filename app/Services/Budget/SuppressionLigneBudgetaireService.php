@@ -97,8 +97,9 @@ class SuppressionLigneBudgetaireService
             // ⚠️ Montants d'origine capturés AVANT la remise à zéro (après save(), getOriginal() renvoie 0)
             $origines = $taches->map(fn($t) => ['id' => $t->id, 'code' => $t->code, 'ae' => (float) $t->ae, 'cp' => (float) $t->cp])->values()->all();
 
-            // Concordance : AE/CP des sous-tâches du compte ramenés à 0 (montants mémorisés)
-            SynchronisationTachesService::$enCours = true;
+            // Concordance : AE/CP des sous-tâches du compte ramenés à 0 (montants mémorisés). Le drapeau
+            // évite aussi que la tâche remise à 0 ne réécrive la ligne — elle est supprimée.
+            ConcordanceLigneService::$enCours = true;
             try {
                 foreach ($taches as $t) {
                     $t->ae = 0;
@@ -106,7 +107,7 @@ class SuppressionLigneBudgetaireService
                     $t->save();
                 }
             } finally {
-                SynchronisationTachesService::$enCours = false;
+                ConcordanceLigneService::$enCours = false;
             }
 
             $ligne->forceFill([
@@ -146,7 +147,7 @@ class SuppressionLigneBudgetaireService
 
             // Rétablissement des AE/CP d'origine des sous-tâches
             $donnees = is_array($ligne->donnees_suppression) ? $ligne->donnees_suppression : (json_decode((string) $ligne->donnees_suppression, true) ?: []);
-            SynchronisationTachesService::$enCours = true;
+            ConcordanceLigneService::$enCours = true;
             try {
                 foreach ($donnees['sous_taches'] ?? [] as $st) {
                     if ($t = Tache::withoutGlobalScope('exercice')->find($st['id'])) {
@@ -156,7 +157,7 @@ class SuppressionLigneBudgetaireService
                     }
                 }
             } finally {
-                SynchronisationTachesService::$enCours = false;
+                ConcordanceLigneService::$enCours = false;
             }
 
             ActivityLog::logAction($ligne, 'restauration_ligne_budgetaire', [

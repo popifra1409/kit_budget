@@ -7,6 +7,7 @@ use App\Models\BonCommande;
 use App\Models\DecisionAdministrative;
 use App\Models\Engagement;
 use App\Models\LigneBudgetaire;
+use App\Traits\Filament\HasPorteExercice;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Forms\Get;
@@ -16,6 +17,8 @@ use Filament\Notifications\Notification;
 
 class CreateEngagement extends CreateRecord
 {
+    use HasPorteExercice;
+
     protected static string $resource = EngagementResource::class;
 
     public function form(Form $form): Form

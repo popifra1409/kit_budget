@@ -66,6 +66,8 @@ class Exercice extends Model
         ],
         'preparation' => [
             ['vers' => 'arbitrage', 'methode' => 'soumettreArbitrage', 'libelle' => 'Soumettre à l\'arbitrage', 'permission' => 'soumettre_arbitrage'],
+            // #167 — ouvrir l'année sans attendre le conseil ni prendre la couronne.
+            ['vers' => 'actif', 'methode' => 'ouvrirAnnee', 'libelle' => 'Ouvrir l\'année (sans la couronne)', 'permission' => 'ouvrir_exercice'],
         ],
         'arbitrage' => [
             ['vers' => 'adopte', 'methode' => 'adopter', 'libelle' => 'Enregistrer l\'adoption au conseil', 'permission' => 'adopter_exercice'],
@@ -76,11 +78,24 @@ class Exercice extends Model
         ],
         'actif' => [
             ['vers' => 'cloture', 'methode' => 'cloturer', 'libelle' => 'Clôturer', 'permission' => 'cloturer_exercice'],
+            // #167 — refermer n'est pas clôturer : aucun bilan écrit, la saisie redevient préparation.
+            ['vers' => 'preparation', 'methode' => 'desactiverAnnee', 'libelle' => 'Refermer l\'année (sans la clôturer)', 'permission' => 'ouvrir_exercice'],
         ],
         'cloture' => [
             ['vers' => 'archive', 'methode' => 'archiver', 'libelle' => 'Archiver', 'permission' => 'archiver_exercice'],
         ],
         'archive' => [],
+    ];
+
+    /**
+     * #167 — la couronne (colonne `actif`, l'année de référence) n'est pas un pas de statut : elle se
+     * déplace sans faire avancer ni reculer l'exercice, donc hors TRANSITIONS. Deux notions distinctes
+     * dès lors : statut `actif` = année ouverte, plusieurs possible ; colonne `actif` = référence, unique.
+     */
+    public const ACTION_COURONNE = [
+        'methode'    => 'definirReferentiel',
+        'libelle'    => 'Définir comme année de référence',
+        'permission' => 'ouvrir_exercice',
     ];
 
     protected $fillable = [
@@ -142,11 +157,15 @@ class Exercice extends Model
      */
     private static ?self $exerciceActifMemo = null;
     private static bool $exerciceActifMemoCharge = false;
+    private static ?int $travailMemoCle = null;
+    private static ?self $travailMemo = null;
 
     public static function flushExerciceActif(): void
     {
         self::$exerciceActifMemo = null;
         self::$exerciceActifMemoCharge = false;
+        self::$travailMemoCle = null;
+        self::$travailMemo = null;
     }
 
     // ========================================
@@ -322,6 +341,26 @@ class Exercice extends Model
     }
 
     /**
+     * #167 — l'année est OUVERTE : le statut `actif` seul, que la couronne soit posée ou non.
+     * C'est la notion de travail (« on saisit ici ») ; plusieurs années peuvent l'être en même temps,
+     * ce que `estActif()` refuse de dire en exigeant la couronne.
+     */
+    public function estOuvert(): bool
+    {
+        return $this->statut === 'actif';
+    }
+
+    /**
+     * #167 — l'année tient la COURONNE : la référence unique lue par `getActif()`, celle que prennent
+     * les tableaux de bord et le filtre par défaut des listes. Elle ne se déplace que par
+     * `definirReferentiel()` ou `activer()`.
+     */
+    public function estReferentiel(): bool
+    {
+        return (bool) $this->actif;
+    }
+
+    /**
      * Vérifier si l'exercice est clôturé
      */
     public function estCloture(): bool
@@ -375,6 +414,39 @@ class Exercice extends Model
             'archive' => '📦 Exercice archivé : consultation seule.',
             default => '',
         };
+    }
+
+    /**
+     * #159 — le motif qui refuse une CRÉATION, ou null quand l'exercice s'y prête.
+     *
+     * La règle porte sur l'exercice où la ligne atterrit : celui que le formulaire nomme, sinon le
+     * choix de travail. `motifVerrou()` explique une MODIFICATION (« réservée à un administrateur ») :
+     * à la création il n'y a justement aucun administrateur qui puisse forcer la porte, donc le motif
+     * est écrit pour dire quoi faire.
+     */
+    public static function motifSaisieRefusee(?self $exercice = null): ?string
+    {
+        $exercice ??= static::exerciceDeTravail();
+
+        if (! $exercice) {
+            return "Création refusée : aucun exercice de travail. Lancez un exercice, ou choisissez-en un "
+                . "dans le bandeau « Exercice de travail ».";
+        }
+
+        if ($exercice->estModifiable()) {
+            return null;
+        }
+
+        $quoi = match ($exercice->statut) {
+            'arbitrage' => "ses chiffres sont verrouillés pendant l'arbitrage",
+            'adopte' => "il est adopté au conseil, donc plus aucune saisie avant son lancement",
+            'cloture' => 'il est clôturé',
+            'archive' => 'il est archivé',
+            default => "son statut « {$exercice->getBadgeStatut()} » n'autorise pas la saisie",
+        };
+
+        return "Création refusée : l'exercice de travail {$exercice->annee} ({$exercice->getBadgeStatut()}) — {$quoi}. "
+            . "Choisissez un exercice saisissable dans le bandeau, ou « Revenir à l'exercice lancé ».";
     }
 
     /**
@@ -556,6 +628,101 @@ class Exercice extends Model
         });
     }
 
+    /**
+     * #167 — ouvrir l'année de travail sans attendre le conseil ni prendre la couronne.
+     *
+     * « Lancer l'exercice » exige l'adoption ET détrône l'année en place : impossible d'ouvrir 2027
+     * pour préparer pendant que 2026 court encore. Ici seul le statut avance — la référence reste
+     * tenue, et deux années ouvertes coexistent.
+     */
+    public function ouvrirAnnee(User $user): void
+    {
+        if ($this->statut !== 'preparation') {
+            throw new \Exception("Seule une année en préparation peut être ouverte : {$this->annee} est "
+                . self::STATUTS[$this->statut] . '. Pour lancer un exercice adopté, utilisez « Lancer l\'exercice ».');
+        }
+
+        \DB::transaction(function () use ($user) {
+            $this->statut = 'actif';
+            $this->save();
+
+            activity()
+                ->performedOn($this)
+                ->causedBy($user)
+                ->withProperties([
+                    'ancien_statut' => 'preparation',
+                    'nouveau_statut' => 'actif',
+                    'couronne' => $this->estReferentiel() ? 'conservée' : 'non prise',
+                ])
+                ->log("Exercice {$this->annee} ouvert en année de travail, couronne non prise");
+        });
+    }
+
+    /**
+     * #167 — refermer une année ouverte SANS la clôturer : la saisie redevient préparation, aucun
+     * bilan n'est écrit (`date_cloture` et `cloture_par` restent vides), les documents sont conservés.
+     * L'année de référence ne se referme pas : l'application se retrouverait sans référence.
+     */
+    public function desactiverAnnee(User $user): void
+    {
+        if ($this->statut !== 'actif') {
+            throw new \Exception("Seule une année ouverte peut être refermée : {$this->annee} est "
+                . self::STATUTS[$this->statut] . '.');
+        }
+
+        if ($this->estReferentiel()) {
+            throw new \Exception("{$this->annee} tient la couronne : déplacez d'abord l'année de référence "
+                . 'sur une autre année ouverte, sinon les écrans n\'auraient plus de référence.');
+        }
+
+        \DB::transaction(function () use ($user) {
+            $this->statut = 'preparation';
+            $this->save();
+
+            activity()
+                ->performedOn($this)
+                ->causedBy($user)
+                ->withProperties([
+                    'ancien_statut' => 'actif',
+                    'nouveau_statut' => 'preparation',
+                    'cloture' => false,
+                ])
+                ->log("Exercice {$this->annee} refermé sans être clôturé");
+        });
+    }
+
+    /**
+     * #167 — déplacer la couronne seule, sans pas de statut. Le hook `saving` d'unicité fait le
+     * détrônement de l'année précédente, le hook `saved` flush le mémoire de `getActif()`.
+     */
+    public function definirReferentiel(User $user): void
+    {
+        if (! $this->estOuvert()) {
+            throw new \Exception("L'année de référence ne se pose que sur une année ouverte : {$this->annee} est "
+                . self::STATUTS[$this->statut] . '.');
+        }
+
+        if ($this->estReferentiel()) {
+            throw new \Exception("{$this->annee} tient déjà la couronne : l'année de référence est déjà elle.");
+        }
+
+        \DB::transaction(function () use ($user) {
+            $referencePrecedente = static::getActif()?->annee;
+
+            $this->actif = true;
+            $this->save();
+
+            activity()
+                ->performedOn($this)
+                ->causedBy($user)
+                ->withProperties([
+                    'annee_de_reference' => $this->annee,
+                    'reference_precedente' => $referencePrecedente,
+                ])
+                ->log("Exercice {$this->annee} défini comme année de référence");
+        });
+    }
+
     public function cloturer(User $user): void
     {
         if ($this->statut !== 'actif') {
@@ -654,6 +821,53 @@ class Exercice extends Model
         }
 
         return self::$exerciceActifMemo;
+    }
+
+    /**
+     * L'exercice que l'agent a choisi dans le bandeau, mémoire par requête.
+     *
+     * À ne pas confondre avec `getActif()` : la couronne `actif = true` se pose par « Lancer
+     * l'exercice », donc seulement APRÈS l'adoption au conseil. Or la préparation de l'année
+     * suivante se fait pendant que l'année en cours court — c'est le statut `preparation`. Sans ce
+     * choix, tous les écrans filtrent sur l'exercice lancé et toute création (`HasExercice::creating`)
+     * y atterrit : préparer 2027 obligeait à détrôner 2026.
+     *
+     * Le choix vit en session : aucun statut changé, aucune colonne ajoutée, et il ne survit pas à
+     * la déconnexion — « Revenir à l'exercice lancé » est toujours proposé.
+     */
+    public static function exerciceDeTravail(): ?self
+    {
+        $choisi = (int) session('exercice_id');
+
+        if (!$choisi) {
+            return static::getActif();
+        }
+
+        if (self::$travailMemoCle !== $choisi) {
+            self::$travailMemoCle = $choisi;
+            self::$travailMemo = static::find($choisi);   // `SoftDeletes` : un exercice jeté n'est plus un choix
+        }
+
+        // Un choix périmé ne doit pas vider tous les écrans : on retombe sur l'exercice lancé.
+        return self::$travailMemo ?: static::getActif();
+    }
+
+    public static function idExerciceDeTravail(): ?int
+    {
+        return static::exerciceDeTravail()?->id;
+    }
+
+    /** Poser le choix de travail (null = retour à l'exercice lancé). `null` efface la mémoire. */
+    public static function choisirExerciceDeTravail(?int $exerciceId): void
+    {
+        if ($exerciceId) {
+            session(['exercice_id' => $exerciceId]);
+        } else {
+            session()->forget('exercice_id');
+        }
+
+        self::$travailMemoCle = null;
+        self::$travailMemo = null;
     }
 
     /**

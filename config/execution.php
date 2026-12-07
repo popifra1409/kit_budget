@@ -205,7 +205,9 @@ return [
             'type' => 'booleen',
             'defaut' => true,
             'libelle' => 'Interdire la modification directe des AE/CP des sous-tâches une fois le budget adopté',
-            'aide' => 'Les crédits se modifient alors par collectif ou virement, et les sous-tâches suivent automatiquement.',
+            'aide' => 'Tant que le budget est en élaboration, la dotation de la ligne suit les AE des tâches '
+                . '(budget:aligner-lignes). Une fois le budget voté, ni les tâches ni la ligne ne bougent à la main : '
+                . 'les crédits se modifient par collectif ou virement.',
         ],
 
         // ── Procédure exceptionnelle ─────────────────────────────

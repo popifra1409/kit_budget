@@ -721,6 +721,10 @@ class MouvementsRelationManager extends RelationManager
                         return $data;
                     })
                     ->visible(fn() => $this->getOwnerRecord()->statut !== 'annule')
+                    // #159 — ce bouton crée une nomenclature et une ligne : elles atterrissent dans
+                    // l'exercice de travail (HasExercice), donc la porte est la sienne.
+                    ->disabled(fn(): bool => \App\Models\Exercice::motifSaisieRefusee() !== null)
+                    ->tooltip(fn(): ?string => \App\Models\Exercice::motifSaisieRefusee())
                     ->after(function ($record) {
                         $collectif = $this->getOwnerRecord();
 

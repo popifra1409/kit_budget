@@ -474,6 +474,10 @@ class ActivityLog extends SpatieActivity
             'lever_visa_membre' => 'Visa levé sur ' . ($subject->nom ?? 'un membre')
                 . ($subject->fiche?->numero ? ' — fiche ' . $subject->fiche->numero : '')
                 . ($subject->fiche?->marche?->numero ? ' (' . $subject->fiche->marche->numero . ')' : ''),
+            // #159 — la concordance écrit la dotation : le journal doit le dire en français, sinon la
+            // ligne a bougé sans que personne n'ait saisi de montant.
+            'concordance_ligne' => "Réalignement de la dotation {$du}{$type}"
+                . (($subject->code ?? null) ? " {$subject->code}" : ($num ? " N° {$num}" : '')),
             default         => "{$action} sur {$type}" . ($num ? " N° {$num}" : ''),
         };
     }

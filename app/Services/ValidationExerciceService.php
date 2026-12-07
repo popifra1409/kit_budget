@@ -20,9 +20,10 @@ class ValidationExerciceService
         $avertissements = [];
         $infos = [];
 
-        // 1. Vérifier que l'exercice est actif
-        if (!$exercice->estActif()) {
-            $erreurs[] = "L'exercice doit être actif pour être clôturé (statut actuel : {$exercice->statut})";
+        // 1. Vérifier que l'année est ouverte. `estActif()` exigeait la couronne en plus du statut :
+        // une année ouverte non référencée (#167) ne pouvait donc plus être clôturée du tout.
+        if (!$exercice->estOuvert()) {
+            $erreurs[] = "L'exercice doit être ouvert pour être clôturé (statut actuel : {$exercice->statut})";
             return [
                 'valid' => false,
                 'erreurs' => $erreurs,

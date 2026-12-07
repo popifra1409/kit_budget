@@ -391,13 +391,14 @@ class Tache extends Model
         });
 
         // ✅ AJOUT — Concordance programmation / budget : une fois le budget de l'exercice ADOPTÉ,
-        //    les AE/CP d'une sous-tâche ne se modifient plus à la main (paramètre d'exécution) :
-        //    on passe par un collectif ou un virement, et la synchronisation ajuste les sous-tâches.
+        //    les AE/CP d'une sous-tâche ne se modifient plus à la main (paramètre d'exécution). C'est la
+        //    dotation de la ligne qui suit les tâches (#159) : après adoption, elle a été votée, et ni
+        //    l'une ni l'autre ne bouge à la main — on passe par un collectif ou un mouvement de crédits.
         static::saving(function ($tache) {
             if (!$tache->exists || !$tache->estPorteuseBudget() || !$tache->isDirty(['ae', 'cp'])) {
                 return;
             }
-            if (\App\Services\Budget\SynchronisationTachesService::$enCours) {
+            if (\App\Services\Budget\ConcordanceLigneService::$enCours) {
                 return;
             }
             if (!\App\Services\ParametresExecution::get('verrouiller_taches_budget_adopte')) {
@@ -412,24 +413,44 @@ class Tache extends Model
             if ($budgetAdopte) {
                 throw new \DomainException(
                     "Le budget de l'exercice est adopté : les AE/CP de la tâche {$tache->code} ne se modifient plus directement. "
-                        . "Passez par un collectif budgétaire ou un mouvement de crédits : la sous-tâche sera ajustée automatiquement."
+                        . "Passez par un collectif budgétaire ou un mouvement de crédits, puis par budget:aligner-lignes."
                 );
             }
         });
 
-        // Recalculer après sauvegarde d'une sous-tâche
+        // Recalculer après sauvegarde d'une sous-tâche, puis aligner la ligne d'imputation du compte (#159)
         static::saved(function ($tache) {
             if ($tache->estSousTache() && $tache->parent) {
                 $tache->parent->recalculerBudget();
             }
+
+            static::concordanceApresTache($tache, 'tache');
         });
 
-        // Recalculer après suppression d'une sous-tâche
+        // Recalculer après suppression d'une sous-tâche, et rendre au compte les AE qu'elle retirait
         static::deleted(function ($tache) {
             if ($tache->estSousTache() && $tache->parent) {
                 $tache->parent->recalculerBudget();
             }
+
+            static::concordanceApresTache($tache, 'suppression');
         });
+    }
+
+    /**
+     * #159 — la ligne suit les tâches. Jamais au prix de la sauvegarde de la tâche : un échec de
+     * concordance est journalisé, et `budget:aligner-lignes` rattrape l'écart affiché.
+     */
+    protected static function concordanceApresTache(self $tache, string $origine): void
+    {
+        try {
+            app(\App\Services\Budget\ConcordanceLigneService::class)->alignerApresTache($tache, $origine);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Concordance #159 : ligne non réalignée après la tâche', [
+                'tache' => $tache->code,
+                'erreur' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

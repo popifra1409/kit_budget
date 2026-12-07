@@ -136,7 +136,7 @@ class PrevisionRecetteResource extends Resource
                 Tables\Columns\BadgeColumn::make('exercice.annee')
                     ->label('Exercice')->sortable()
                     ->colors([
-                        'success' => fn($record) => $record->exercice instanceof Exercice && $record->exercice->estActif(),
+                        'success' => fn($record) => $record->exercice instanceof Exercice && $record->exercice->estOuvert(),
                         'warning' => fn($record) => $record->exercice instanceof Exercice && $record->exercice->estCloture(),
                         'danger'  => fn($record) => $record->exercice instanceof Exercice && $record->exercice->estArchive(),
                         'gray'    => fn($record) => $record->exercice instanceof Exercice && $record->exercice->estBrouillon(),

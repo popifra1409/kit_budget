@@ -31,6 +31,7 @@ class LigneBudgetaire extends Model
         'observations',
         'montant_initial',
         'est_issue_collectif',
+        'est_issue_document',
         'collectif_creation_id',
     ];
 
@@ -46,6 +47,7 @@ class LigneBudgetaire extends Model
         'realisation'               => 'decimal:2',
         'disponible_engagement'     => 'decimal:2',
         'disponible_ordonnancement' => 'decimal:2',
+        'est_issue_document'        => 'boolean',
     ];
 
     protected $appends = [
@@ -522,11 +524,19 @@ class LigneBudgetaire extends Model
             return $base;
         }
 
-        $virementsEntrants = \App\Models\VirementBudgetaire::where('ligne_destination_id', $this->id)
+        // `sansExercice()` : `VirementBudgetaire` porte le trait `HasExercice`, donc sa portée globale
+        // s'applique ici. Le virement est pourtant déjà désigné par l'identifiant de la ligne : filtrer
+        // en plus sur l'exercice affiché à l'écran fait disparaître les virements d'un budget qu'on ouvre
+        // depuis un autre exercice — exactement le cas du classeur 2027 préparé pendant que 2026 tient la
+        // couronne (#159 ①.5a), où le bouton « Appliquer la programmation » aurait recalculé
+        // `budget_rectifie` SANS ses virements.
+        $virementsEntrants = \App\Models\VirementBudgetaire::sansExercice()
+            ->where('ligne_destination_id', $this->id)
             ->where('statut', 'execute')
             ->sum('montant');
 
-        $virementsSortants = \App\Models\VirementBudgetaire::where('ligne_source_id', $this->id)
+        $virementsSortants = \App\Models\VirementBudgetaire::sansExercice()
+            ->where('ligne_source_id', $this->id)
             ->where('statut', 'execute')
             ->sum('montant');
 

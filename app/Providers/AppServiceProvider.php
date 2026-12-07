@@ -24,7 +24,6 @@ use App\Observers\DepenseRegieObserver;
 use App\Models\BonCommandeRegie;
 use App\Observers\BonCommandeRegieObserver;
 use App\Models\LigneBudgetaire;
-use App\Observers\LigneBudgetaireConcordanceObserver;
 use App\Models\Engagement;
 use App\Observers\EngagementObserver;
 use App\Models\OrdonnancePaiement;
@@ -234,7 +233,6 @@ class AppServiceProvider extends ServiceProvider
         PieceDossier::observe(PieceDossierObserver::class);
         DepenseRegie::observe(DepenseRegieObserver::class);
         BonCommandeRegie::observe(BonCommandeRegieObserver::class);
-        LigneBudgetaire::observe(LigneBudgetaireConcordanceObserver::class);
         Engagement::observe(EngagementObserver::class);
         OrdonnancePaiement::observe(OrdonnancePaiementObserver::class);
 

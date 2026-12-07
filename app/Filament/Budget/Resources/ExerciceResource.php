@@ -84,6 +84,9 @@ class ExerciceResource extends Resource
         'revenirEnPreparation' => ['heroicon-o-arrow-uturn-left', 'gray'],
         'adopter'              => ['heroicon-o-check-badge',     'success'],
         'activer'              => ['heroicon-o-check-circle',    'success'],
+        // #167 — ouvrir une année de travail, puis la refermer sans rien clôturer.
+        'ouvrirAnnee'          => ['heroicon-o-sun',             'success'],
+        'desactiverAnnee'      => ['heroicon-o-arrow-uturn-left', 'gray'],
         'archiver'             => ['heroicon-o-archive-box',     'danger'],
     ];
 
@@ -125,11 +128,18 @@ class ExerciceResource extends Resource
                             . Exercice::STATUTS[$de] . ' à ' . Exercice::STATUTS[$transition['vers']] . '.';
 
                         return match ($methode) {
-                            'activer' => $phrase . " L'exercice actuellement actif sera désactivé, et la saisie "
-                                . "s'ouvrira sur {$record->annee} pour tous les écrans.",
+                            'activer' => $phrase . " La couronne se déplace ici : {$record->annee} devient l'année "
+                                . "de référence de tous les écrans, l'année ouverte en place garde son statut.",
+                            'ouvrirAnnee' => $phrase . " La couronne n'est pas prise : l'année de référence "
+                                . 'reste celle en place, et les deux années ouvertes restent saisissables ensemble. '
+                                . "Pour déplacer la couronne sur {$record->annee}, utilisez « "
+                                . Exercice::ACTION_COURONNE['libelle'] . ' ».',
                             'soumettreArbitrage' => $phrase . " Les chiffres sont verrouillés : plus aucune saisie "
                                 . "tant que l'exercice n'est pas redescendu en préparation.",
                             'adopter' => $phrase . " La date et l'auteur de l'adoption sont enregistrés.",
+                            'desactiverAnnee' => $phrase . " Refermer n'est pas clôturer : aucun bilan n'est écrit, "
+                                . "les documents de {$record->annee} sont conservés et la saisie redevient une "
+                                . 'préparation.',
                             'archiver' => $phrase . " L'exercice ne sera plus accessible qu'en consultation.",
                             default => $phrase,
                         };
@@ -221,11 +231,15 @@ class ExerciceResource extends Resource
                             ->content(fn (?Exercice $record) => $record?->getBadgeStatut()
                                 ?? Exercice::STATUTS['brouillon']),
 
+                        // #167 — les deux notions sont affichées séparément : le statut dit « on saisit »,
+                        // la couronne dit « c'est l'année de référence des écrans ».
                         Forms\Components\Placeholder::make('exercice_cours')
-                            ->label('Exercice en cours')
-                            ->content(fn (?Exercice $record) => $record?->actif
-                                ? "✅ Oui — c'est lui qui filtre les écrans"
-                                : '— Non'),
+                            ->label('Année de référence (couronne)')
+                            ->content(fn (?Exercice $record) => $record?->estReferentiel()
+                                ? '✅ Oui — c\'est elle qui filtre les écrans'
+                                : ($record?->estOuvert()
+                                    ? "— Non, mais {$record->annee} est ouverte : la saisie y est possible"
+                                    : '— Non')),
 
                         Forms\Components\Placeholder::make('prochaines_actions')
                             ->label('Transitions possibles')
@@ -359,7 +373,7 @@ class ExerciceResource extends Resource
                         ->label('Clôturer')
                         ->icon('heroicon-o-lock-closed')
                         ->color('warning')
-                        ->visible(fn($record) => $record->estActif())
+                        ->visible(fn($record) => $record->estOuvert())
                         ->authorize('cloturer_exercice')
                         ->requiresConfirmation()
                         ->modalHeading('Clôturer cet exercice')
@@ -436,13 +450,56 @@ class ExerciceResource extends Resource
                                     ->send();
                             }
                         }),
+                    // #167 — Action : la COURONNE seule, écrite à part parce qu'elle n'est pas un pas de
+                    // statut. « Lancer l'exercice » couronne EN faisant avancer l'exercice et exige le
+                    // conseil ; ici on déplace seulement l'année de référence, sur une année déjà ouverte.
+                    Tables\Actions\Action::make(Exercice::ACTION_COURONNE['methode'])
+                        ->label(Exercice::ACTION_COURONNE['libelle'])
+                        ->icon('heroicon-o-star')
+                        ->color('warning')
+                        ->visible(fn($record) => $record->estActif())
+                        ->authorize(Exercice::ACTION_COURONNE['permission'])
+                        ->requiresConfirmation()
+                        ->modalHeading(Exercice::ACTION_COURONNE['libelle'])
+                        ->modalDescription(function ($record) {
+                            $reference = Exercice::getActif();
+
+                            $entete = $reference && (int) $reference->id !== (int) $record->id
+                                ? "L'année de référence **{$reference->annee}** perd la couronne au profit de **{$record->annee}**."
+                                : "Aucune année ne tient la couronne : **{$record->annee}** devient l'année de référence.";
+
+                            return new \Illuminate\Support\HtmlString(\Illuminate\Support\Str::markdown(
+                                $entete . "\n\n"
+                                . "- Aucun statut n'est modifié : {$record->annee} reste « {$record->getBadgeStatut()} ».\n"
+                                . "- La référence borne les tableaux de bord et le choix par défaut de l'exercice de travail.\n"
+                                . "- Une année qui tient la couronne ne peut plus être refermée : déplacez-la d'abord."
+                            ));
+                        })
+                        ->action(function ($record) {
+                            try {
+                                $record->definirReferentiel(auth()->user());
+
+                                Notification::make()
+                                    ->title("Exercice {$record->annee}")
+                                    ->success()
+                                    ->body('Année de référence (couronne posée).')
+                                    ->send();
+                            } catch (\Exception $e) {
+                                Notification::make()
+                                    ->title('Couronne refusée')
+                                    ->danger()
+                                    ->body($e->getMessage())
+                                    ->send();
+                            }
+                        }),
                     // Action : Reconduire vers un nouvel exercice
                     Tables\Actions\Action::make('reconduire')
                         ->label('Reconduire')
                         ->icon('heroicon-o-arrow-path')
                         ->authorize('reconduire_exercice')
                         ->color('info')
-                        ->visible(fn($record) => $record->estCloture() || $record->estActif())
+                        // #167 — une année OUVERTE est une source de recopie, couronnée ou non.
+                        ->visible(fn($record) => $record->estCloture() || $record->estOuvert())
                         ->form([
                             Forms\Components\Section::make('Exercice cible')
                                 ->description('Vers quel exercice reconduire ?')

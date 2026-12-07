@@ -575,9 +575,9 @@ class Previsions2027ClasseurSeeder extends Seeder
     /**
      * La passe d'un volet : décider chaque imputation que le document liste, écrire celles qui bougent.
      *
-     * @return array{classeur:string,portees:int,conformes:int,retombees:int,zeros:list<string>,
-     *               sans_ligne:list<string>,sans_source:list<string>,hors_document:list<string>,
-     *               ambigues:list<string>,avant:float,apres:float}
+     * @return array{classeur:string,portees:int,conformes:int,retombees:int,marquees:list<string>,
+     *               zeros:list<string>,sans_ligne:list<string>,sans_source:list<string>,
+     *               hors_document:list<string>,ambigues:list<string>,avant:float,apres:float}
      */
     private function porter(string $type, Budget|PrevisionRecette $cible, Budget|PrevisionRecette $source): array
     {
@@ -589,7 +589,7 @@ class Previsions2027ClasseurSeeder extends Seeder
 
         $bilan = [
             'classeur' => $cible->code . ' (statut ' . $cible->statut . ')',
-            'portees' => 0, 'conformes' => 0, 'retombees' => 0,
+            'portees' => 0, 'conformes' => 0, 'retombees' => 0, 'marquees' => [],
             'zeros' => [], 'sans_ligne' => [], 'sans_source' => [], 'hors_document' => [], 'ambigues' => [],
             'avant' => $this->total($lignes, $colonne), 'apres' => $this->total($lignes, $colonne),
         ];
@@ -628,8 +628,25 @@ class Previsions2027ClasseurSeeder extends Seeder
 
             $ligne = $lignes[$code][0];
 
+            // #159 ①.5c — « chiffrée au document » qualifie la DÉCISION, pas seulement l'écriture : une
+            // ligne déjà au montant du classeur est documentée elle aussi, et la concordance doit la
+            // refuser sans la case « écraser ». Les dépenses seulement — les prévisions de recettes
+            // restent manuelles par son arbitrage, et `lignes_previsions_recettes` n'a pas la colonne.
+            if ($du_document && $type === 'depense' && ! $ligne->est_issue_document) {
+                $ligne->est_issue_document = true;
+                $bilan['marquees'][] = $code . ' à ' . number_format($montant, 0, ',', ' ') . ' F';
+            }
+
             if (abs((float) $ligne->{$colonne} - $montant) < 0.005) {
                 $bilan['conformes']++;
+
+                // La marque seule se sauve SANS hook : `LigneBudgetaire::saving` recalcule
+                // `budget_rectifie`, et le refaire sur une ligne dont seul le drapeau change ferait bouger
+                // un montant que personne n'a décidé de bouger.
+                if ($ligne->isDirty()) {
+                    $ligne->saveQuietly();
+                }
+
                 continue;
             }
 
@@ -682,6 +699,13 @@ class Previsions2027ClasseurSeeder extends Seeder
             $this->say('  · ' . count($config['payload']) . " imputations listées au document,"
                 . " {$b['portees']} portée(s), {$b['conformes']} déjà conforme(s),"
                 . " {$b['retombees']} retombée(s) sur leur dotation $this->anneeSource");
+
+            if ($b['marquees'] !== []) {
+                $this->say('  · ' . count($b['marquees'])
+                    . " ligne(s) marquée(s) « issue du document » — leur dotation est arbitrée à la main :"
+                    . ' la concordance tâches → ligne la refuse sans la case « écraser » '
+                    . '(commande `budget:marquer-lignes-document` pour les lignes déjà portées)');
+            }
             $this->say('  · ' . number_format($b['avant'], 2, ',', ' ') . ' F → '
                 . number_format($b['apres'], 2, ',', ' ') . ' F (écart '
                 . ($b['apres'] >= $b['avant'] ? '+' : '−')
@@ -728,6 +752,20 @@ class Previsions2027ClasseurSeeder extends Seeder
      *
      * @return array{nom:string,classeur:class-string,ligne:class-string,cle:string,prev:string,reel:string,payload:array<string,int|float|null>}
      */
+    /**
+     * La colonne K d'un volet, telle qu'arbitrée au document (`null` = case vide, PAS un zéro).
+     *
+     * Publique pour que `budget:marquer-lignes-document` marque les lignes déjà portées sans dupliquer
+     * la transcription du fichier : deux copies de 187 imputations est la façon la plus sûre de faire
+     * diverger la règle et le chiffre.
+     *
+     * @return array<string, int|float|null>
+     */
+    public static function previsions(string $type): array
+    {
+        return $type === 'depense' ? self::PREVISIONS_DEPENSES : self::PREVISIONS_RECETTES;
+    }
+
     private function config(string $type): array
     {
         return $type === 'depense'
@@ -738,7 +776,7 @@ class Previsions2027ClasseurSeeder extends Seeder
                 'cle' => 'budget_id',
                 'prev' => 'budget_initial',
                 'reel' => 'getBudgetRectifieReel',
-                'payload' => self::PREVISIONS_DEPENSES,
+                'payload' => self::previsions('depense'),
             ]
             : [
                 'nom' => 'prévision de recettes',
@@ -747,7 +785,7 @@ class Previsions2027ClasseurSeeder extends Seeder
                 'cle' => 'prevision_recette_id',
                 'prev' => 'montant_prevu_initial',
                 'reel' => 'getMontantRectifieReel',
-                'payload' => self::PREVISIONS_RECETTES,
+                'payload' => self::previsions('recette'),
             ];
     }
 
