@@ -457,7 +457,7 @@ class ExerciceResource extends Resource
                         ->label(Exercice::ACTION_COURONNE['libelle'])
                         ->icon('heroicon-o-star')
                         ->color('warning')
-                        ->visible(fn($record) => $record->estActif())
+                        ->visible(fn($record) => $record->estOuvert())
                         ->authorize(Exercice::ACTION_COURONNE['permission'])
                         ->requiresConfirmation()
                         ->modalHeading(Exercice::ACTION_COURONNE['libelle'])
