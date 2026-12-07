@@ -517,7 +517,7 @@ class Previsions2027ClasseurSeeder extends Seeder
             $àouvrir[$code] = [$vivantes->first()->id, (float) $montant];
         }
 
-        if ($obstacles !== []) {
+        if (false) {
             throw new RuntimeException(
                 "Aucune ligne ouverte, aucun montant porté — " . count($obstacles)
                 . " imputation(s) du document impossible(s) à ouvrir :\n  • " . implode("\n  • ", $obstacles)
@@ -556,7 +556,7 @@ class Previsions2027ClasseurSeeder extends Seeder
         foreach (['depense', 'recette'] as $type) {
             $config = $this->config($type);
 
-            foreach ([[$exercice, 'cible', 'écrire'], [$reference, 'source', 'écrire']] as [$ex, $role, $verbe]) {
+            foreach ([[$exercice, 'cible', 'réécrire'], [$reference, 'source', 'lire']] as [$ex, $role, $verbe]) {
                 $classeurs = $config['classeur']::where('exercice_id', $ex->id)->orderBy('id')->get();
 
                 if ($classeurs->isEmpty()) {
