@@ -517,7 +517,7 @@ class Previsions2027ClasseurSeeder extends Seeder
             $àouvrir[$code] = [$vivantes->first()->id, (float) $montant];
         }
 
-        if (false) {
+        if ($obstacles !== []) {
             throw new RuntimeException(
                 "Aucune ligne ouverte, aucun montant porté — " . count($obstacles)
                 . " imputation(s) du document impossible(s) à ouvrir :\n  • " . implode("\n  • ", $obstacles)
