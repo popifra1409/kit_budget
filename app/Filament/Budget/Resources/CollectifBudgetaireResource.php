@@ -580,7 +580,7 @@ class CollectifBudgetaireResource extends Resource
         try {
             $donnees = app(CollectifBudgetaireService::class)->construire($collectif, $depart, $fin);
         } catch (\RuntimeException $e) {
-            // silence
+            Notification::make()->title('État impossible')->body($e->getMessage())->danger()->persistent()->send();
             return null;
         }
 
