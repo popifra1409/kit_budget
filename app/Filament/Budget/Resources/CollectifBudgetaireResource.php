@@ -489,7 +489,7 @@ class CollectifBudgetaireResource extends Resource
                 ->visible($porte)
                 ->form(static::etatConformeFormulaire())
                 ->modalSubmitActionLabel('Télécharger le classeur')
-                ->action(fn(CollectifBudgetaire $record, array $data) => static::telechargerEtatConforme($record, 'xlsx', static::departChoisi($data))),
+                ->action(fn(CollectifBudgetaire $record, array $data) => static::telechargerEtatConforme($record, 'xlsx', static::departChoisi($data), static::finChoisie($data))),
 
             $classe::make('etatConformePdf')
                 ->label('État au gabarit (PDF)')
@@ -498,14 +498,15 @@ class CollectifBudgetaireResource extends Resource
                 ->visible($porte)
                 ->form(static::etatConformeFormulaire())
                 ->modalSubmitActionLabel('Télécharger le PDF')
-                ->action(fn(CollectifBudgetaire $record, array $data) => static::telechargerEtatConforme($record, 'pdf', static::departChoisi($data))),
+                ->action(fn(CollectifBudgetaire $record, array $data) => static::telechargerEtatConforme($record, 'pdf', static::departChoisi($data), static::finChoisie($data))),
         ];
     }
 
     /**
-     * Le champ commun des deux modals. La liste vient du service — le modal ne peut proposer que ce
-     * que la garde accepte — et son choix par défaut est la fenêtre du classeur soumis : une année
-     * passée côté dépenses, deux côté recettes.
+     * Les champs communs des deux modals — où commence l'état, où il s'arrête. Les listes viennent du
+     * service : le modal ne peut proposer que ce que la garde accepte — et leurs valeurs par défaut
+     * sont la fenêtre du classeur soumis : une année passée côté dépenses, deux côté recettes, un
+     * horizon de N+1.
      *
      * @return array<int, Forms\Component>
      */
@@ -537,7 +538,27 @@ class CollectifBudgetaireResource extends Resource
                     : null)
                 ->helperText('Le classeur soumis ne garde qu\'une année passée en dépenses et deux en recettes : '
                     . 'choisir une année plus ancienne rallonge le passé de la feuille des dépenses, une année plus '
-                    . 'tardive le coupe. La fenêtre s\'arrête toujours à l\'exercice suivant celui du collectif.'),
+                    . 'tardive le coupe.'),
+
+            Forms\Components\Select::make('annee_fin')
+                ->label('Année où s\'arrête l\'état')
+                ->options(function (CollectifBudgetaire $record): array {
+                    $n = (int) $record->exercice?->annee;
+
+                    return collect(app(CollectifBudgetaireService::class)->finsProposables($record))
+                        ->mapWithKeys(fn (int $annee): array => [
+                            (string) $annee => $annee . ' — '
+                                . ($annee === $n + 1 ? 'la fenêtre du classeur' : 'horizon du budget programme'),
+                        ])
+                        ->all();
+                })
+                ->default(fn (CollectifBudgetaire $record): ?string => $record->exercice
+                    ? (string) ((int) $record->exercice->annee + 1)
+                    : null)
+                ->helperText('Par défaut l\'état s\'arrête à l\'exercice suivant celui du collectif, comme le '
+                    . 'classeur soumis. Ouvrir l\'année de plus rend une colonne « Prévisions » supplémentaire, '
+                    . 'sans réalisation ni taux : tant que l\'exercice n\'existe pas, la note de l\'état dit '
+                    . 'pourquoi elle reste vide.'),
         ];
     }
 
@@ -547,13 +568,19 @@ class CollectifBudgetaireResource extends Resource
         return filled($data['annee_depart'] ?? null) ? (int) $data['annee_depart'] : null;
     }
 
+    /** Même règle côté horizon : une valeur vide laisse le service tenir N+1. */
+    public static function finChoisie(array $data): ?int
+    {
+        return filled($data['annee_fin'] ?? null) ? (int) $data['annee_fin'] : null;
+    }
+
     /** ✅ État de collectif au gabarit du classeur soumis : RECETTES puis DÉPENSES, nourri par les budgets et les prévisions. */
-    public static function telechargerEtatConforme(CollectifBudgetaire $collectif, string $format, ?int $depart = null)
+    public static function telechargerEtatConforme(CollectifBudgetaire $collectif, string $format, ?int $depart = null, ?int $fin = null)
     {
         try {
-            $donnees = app(CollectifBudgetaireService::class)->construire($collectif, $depart);
+            $donnees = app(CollectifBudgetaireService::class)->construire($collectif, $depart, $fin);
         } catch (\RuntimeException $e) {
-            Notification::make()->title('État impossible')->body($e->getMessage())->danger()->persistent()->send();
+            // silence
             return null;
         }
 

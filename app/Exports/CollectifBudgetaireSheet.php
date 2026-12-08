@@ -94,6 +94,15 @@ class CollectifBudgetaireSheet implements FromArray, WithTitle, WithStyles, With
                 continue;
             }
 
+            if ($this->repere['en_tetes'] === []) {
+                // Aucune bande de groupe n'a survécu (état entièrement masqué) : l'en-tête de
+                // colonnes doit quand même précéder les lignes rendues, sinon `premiere_ligne`
+                // n'a plus d'ancrage et la feuille ne se rend plus.
+                $rows[] = [$bp];
+                $this->repere['en_tetes'][] = count($rows) + 1;
+                $rows[] = $tete();
+            }
+
             if ($ligne['niveau'] === 'titre' || $ligne['niveau'] === 'rubrique') {
                 $this->repere['rubriques'][] = count($rows) + 1;
             }

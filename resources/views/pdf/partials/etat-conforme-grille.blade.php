@@ -71,5 +71,14 @@
         @if ($section['sans_montant'] > 0)
             · {{ $section['sans_montant'] }} article(s) de la nomenclature ne portent aucun montant sur les années couvertes.
         @endif
+        @if (! empty($section['masquees']))
+            · {{ count($section['masquees']) }} ligne(s) de dépense à 0 sur les colonnes rendues sont masquée(s).
+        @endif
+        @if (! empty($section['gardees']))
+            · {{ count($section['gardees']) }} gardée(s) car issues du document, à 0 F comme le classeur les arbitre.
+        @endif
+        @if (! empty($section['document_absent']))
+            · La marque « issue du document » est absente de cette base : aucune ligne arbitrée n'a pu être protégée du masque.
+        @endif
     </p>
 @endforeach

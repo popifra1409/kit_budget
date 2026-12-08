@@ -33,6 +33,9 @@ abstract class EtatBudgetaireGabarit
     protected array $colonnesCourantes = [];
     protected array $couvertesCourantes = [];
 
+    /** Les colonnes qui ne portent pas un montant : leur contenu ne dit rien d'une ligne vide. */
+    private const GENRES_HORS_MONTANT = ['code', 'libelle', 'taux'];
+
     /**
      * Le plan de colonnes d'une feuille : [genre, années portées, libellé d'en-tête],
      * éventuellement suivi de la clé de montant que la colonne rend (taux, total).
@@ -62,6 +65,29 @@ abstract class EtatBudgetaireGabarit
      * @param list<int> $absentes
      */
     abstract protected function noteAbsentesPour(array $absentes): string;
+
+    /**
+     * Si la feuille efface d'office ses lignes nulles. Le gabarit ne masque rien : c'est l'état
+     * qui décide que son lecteur préfère un tableau court à une nomenclature entière.
+     */
+    protected function masqueNulles(string $type): bool
+    {
+        return false;
+    }
+
+    /**
+     * Les codes d'article que le document soumis arbitre, dotation comprise à 0 F : le masque doit
+     * les laisser imprimés pour que le zéro se lise. `null` quand le document est illisible
+     * (colonne absente sur un parc non migré) : l'état doit alors le dire plutôt que d'effacer
+     * des décisions sur une preuve qui n'existe pas.
+     *
+     * @param list<int> $annees
+     * @return array<string, true>|null
+     */
+    protected function codesDuDocument(string $type, array $annees): ?array
+    {
+        return [];
+    }
 
     /**
      * Les années que l'état peut chiffrer : une colonne d'une année absente de cette liste
@@ -200,6 +226,25 @@ abstract class EtatBudgetaireGabarit
         $totalGeneral = $this->ligne('total_general', null, $libelleGeneral, $general);
         $lignes[] = $totalGeneral;
 
+        // Le masque est une décision de présentation : les montants ne sont jamais recalculés,
+        // une ligne effacée porte zéro par construction, donc un total qui ne bouge pas.
+        $masquer      = $this->masqueNulles($type);
+        $vides        = $this->articlesVides($lignes);
+        $gardees      = $masquees = [];
+        $retirees     = 0;
+        $documentAbsent = false;
+
+        if ($masquer) {
+            $garde = $this->codesDuDocument($type, $couvertes);
+            $documentAbsent = $garde === null;
+            $resultat = $this->masquerNulles($lignes, $vides, $garde ?? []);
+            $lignes   = $resultat['lignes'];
+            $gardees  = $resultat['gardees'];
+            $masquees = $resultat['masquees'];
+            $retirees = $resultat['retirees'];
+            $totauxGroupes = array_values(array_filter($lignes, fn(array $l): bool => $l['niveau'] === 'total_groupe'));
+        }
+
         return [
             'type'            => $type,
             'annees'          => $annees,
@@ -208,8 +253,14 @@ abstract class EtatBudgetaireGabarit
             'totaux_groupes'  => $totauxGroupes,
             'total_general'   => $totalGeneral,
             'general'         => $general,
-            'sans_montant'    => $this->compterSansLigne($lignes),
+            'sans_montant'    => count($this->articlesVides($lignes)),
             'note'            => $this->note($type),
+            'masque'          => $masquer,
+            'vides_rendues'   => count($vides),
+            'gardees'         => $gardees,
+            'masquees'        => $masquees,
+            'lignes_retirees' => $retirees,
+            'document_absent' => $documentAbsent,
         ];
     }
 
@@ -387,16 +438,145 @@ abstract class EtatBudgetaireGabarit
         return $total;
     }
 
-    protected function compterSansLigne(array $lignes): int
+    /**
+     * Les articles qui n'impriment aucune valeur. La décision se prend sur les CELLULES rendues et
+     * non sur le vecteur : une année portant un montant mais absente du plan de colonnes laisse
+     * une ligne vide à l'impression, et c'est ce vide que le masque efface.
+     *
+     * @param list<array<string, mixed>> $lignes
+     * @return array<string, true>
+     */
+    protected function articlesVides(array $lignes): array
     {
-        $compteur = 0;
+        $genres = array_map(fn (array $col): string => $col[0], $this->colonnesCourantes);
+        $vides  = [];
+
         foreach ($lignes as $ligne) {
-            if ($ligne['niveau'] === 'article' && ! $this->vecteurNonNul($ligne['montants'])) {
-                $compteur++;
+            if ($ligne['niveau'] !== 'article') {
+                continue;
+            }
+
+            $porte = false;
+            foreach ($ligne['cellules'] as $i => $cellule) {
+                if (in_array($genres[$i] ?? '', self::GENRES_HORS_MONTANT, true)) {
+                    continue;
+                }
+                if (is_string($cellule) && $cellule !== '') {
+                    continue;
+                }
+                if ((float) $cellule != 0) {
+                    $porte = true;
+                    break;
+                }
+            }
+
+            if (! $porte) {
+                $vides[(string) $ligne['code']] = true;
             }
         }
 
-        return $compteur;
+        return $vides;
+    }
+
+    /**
+     * Efface les lignes vides, puis les en-têtes que ce retrait vide : une rubrique sans plus
+     * aucun article perd son bandeau et son « Total », un groupe sans plus aucune rubrique perd
+     * les siens. Le TOTAL GÉNÉRAL reste toujours — un document sans ligne de total ne dit plus
+     * rien de ce qu'il retranche.
+     *
+     * Les index sont marqués puis coupés d'un seul tenant : retirer une ligne pendant le parcours
+     * décalerait l'indice de ses propres enfants.
+     *
+     * @param list<array<string, mixed>> $lignes
+     * @param array<string, true>        $vides
+     * @param array<string, true>        $garde
+     * @return array{lignes: list<array<string, mixed>>, gardees: list<string>, masquees: list<string>, retirees: int}
+     */
+    protected function masquerNulles(array $lignes, array $vides, array $garde): array
+    {
+        $coupees  = [];
+        $gardees  = $masquees = [];
+
+        // index du bandeau => ['total' => index|null, 'vivantes' => rubriques portant encore une ligne]
+        $groupes = [];
+        // index de l'en-tête => ['total' => index|null, 'vivants' => articles rendus]
+        $rubriques = [];
+        $groupe = null;
+        $rubrique = null;
+
+        foreach ($lignes as $i => $ligne) {
+            $niveau = $ligne['niveau'];
+
+            if ($niveau === 'groupe') {
+                $groupe = $i;
+                $groupes[$groupe] = ['total' => null, 'vivantes' => 0];
+                continue;
+            }
+            if ($niveau === 'rubrique') {
+                $rubrique = $i;
+                $rubriques[$rubrique] = ['total' => null, 'vivants' => 0, 'groupe' => $groupe];
+                continue;
+            }
+            if ($niveau === 'total_rubrique') {
+                $rubriques[$rubrique]['total'] = $i;
+                continue;
+            }
+            if ($niveau === 'total_groupe') {
+                $groupes[$groupe]['total'] = $i;
+                continue;
+            }
+            if ($niveau !== 'article') {
+                continue;
+            }
+
+            $code = (string) $ligne['code'];
+            if (! isset($vides[$code])) {
+                $rubriques[$rubrique]['vivants']++;
+                continue;
+            }
+            if (isset($garde[$code])) {
+                $gardees[] = $code;
+                $rubriques[$rubrique]['vivants']++;
+                continue;
+            }
+            $coupees[$i] = true;
+            $masquees[] = $code;
+        }
+
+        foreach ($rubriques as $index => $etat) {
+            if ($etat['vivants'] > 0) {
+                $groupes[$etat['groupe']]['vivantes']++;
+                continue;
+            }
+            $coupees[$index] = true;
+            if ($etat['total'] !== null) {
+                $coupees[$etat['total']] = true;
+            }
+        }
+
+        foreach ($groupes as $index => $etat) {
+            if ($etat['vivantes'] > 0) {
+                continue;
+            }
+            $coupees[$index] = true;
+            if ($etat['total'] !== null) {
+                $coupees[$etat['total']] = true;
+            }
+        }
+
+        $rendues = [];
+        foreach ($lignes as $i => $ligne) {
+            if (! isset($coupees[$i])) {
+                $rendues[] = $ligne;
+            }
+        }
+
+        return [
+            'lignes'   => $rendues,
+            'gardees'  => $gardees,
+            'masquees' => $masquees,
+            'retirees' => count($lignes) - count($rendues),
+        ];
     }
 
     /**

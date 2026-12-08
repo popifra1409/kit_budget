@@ -10,6 +10,7 @@ use App\Models\MouvementCollectif;
 use App\Models\NomenclatureBudgetaire;
 use App\Models\PrevisionRecette;
 use App\Models\VirementBudgetaire;
+use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 
 /**
@@ -34,7 +35,7 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
      */
     private int $departCourant = 0;
 
-    public function construire(CollectifBudgetaire|int $collectif, ?int $anneeDepart = null): array
+    public function construire(CollectifBudgetaire|int $collectif, ?int $anneeDepart = null, ?int $anneeFin = null): array
     {
         $collectif = $collectif instanceof CollectifBudgetaire
             ? $collectif
@@ -57,12 +58,22 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
         }
         $this->departCourant = $depart;
 
-        // Le départ COUPE les crans du passé, il ne fait pas glisser l'avenir : le bord droit reste
-        // N+1, l'année courante reste celle du collectif. La fenêtre descend cependant jusqu'à N-2,
-        // que la feuille des recettes rend toujours — le départ ne regarde que les dépenses.
-        $crans = ['n_3' => $n - 3, 'n_2' => $n - 2, 'n_1' => $n - 1, 'n' => $n, 'n1' => $n + 1];
+        // Le bord droit, lui, est l'horizon de l'état : la fenêtre du classeur s'arrête à N+1, le
+        // triennium du budget programme pousse jusqu'à N+2.
+        $fin = $anneeFin ?? $n + 1;
+        if ($anneeFin !== null) {
+            $this->verifierFin($collectif, $fin);
+        }
+
+        // Le départ COUPE les crans du passé, il ne fait pas glisser l'avenir : l'année courante
+        // reste celle du collectif. La fenêtre descend cependant jusqu'à N-2, que la feuille des
+        // recettes rend toujours — le départ ne regarde que les dépenses.
+        $crans = ['n_3' => $n - 3, 'n_2' => $n - 2, 'n_1' => $n - 1, 'n' => $n, 'n1' => $n + 1, 'n2' => $n + 2];
         $borne = $depart > $n - 1 ? $depart : min($depart, $n - 2);
-        $annees = array_filter($crans, fn (int $annee): bool => $annee >= $borne);
+        $annees = array_filter(
+            $crans,
+            fn (int $annee): bool => $annee >= $borne && $annee <= $fin
+        );
         $exercices = $this->exercices($annees);
         $couvertes = $this->couvertes($annees, $exercices);
         $bpEnCours = ($n - 1) . '-' . ($n + 1);
@@ -85,11 +96,12 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             'annees'        => $annees,
             'depart'        => $depart,
             'borne'         => $borne,
-            'bornes'        => [array_values($annees)[0], $crans['n1']],
+            'fin'           => $fin,
+            'bornes'        => [array_values($annees)[0], $fin],
             // Un état rendu hors du défaut du classeur doit se reconnaître à son nom : deux fenêtres
             // differentes ne peuvent pas sortir sous le même fichier, et la profondeur du passé des
             // dépenses ne se lit pas dans la borne gauche quand elle descend à N-2 pour les recettes.
-            'coupe'         => $depart !== $n - 1 || $borne !== $n - 2,
+            'coupe'         => $depart !== $n - 1 || $borne !== $n - 2 || $fin !== $n + 1,
             'annees_couvertes' => $couvertes,
             'bp_anterieure' => ($n - 3) . '-' . ($n - 1),
             'bp_en_cours'   => $bpEnCours,
@@ -105,8 +117,8 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
     }
 
     /**
-     * Les années de départ que l'état accepte pour ce collectif. Le bord droit de la fenêtre ne bouge
-     * pas (N+1) : le départ choisit jusqu'où la feuille des dépenses remonte dans son passé.
+     * Les années de départ que l'état accepte pour ce collectif. Le départ choisit jusqu'où la feuille
+     * des dépenses remonte dans son passé ; c'est `finsProposables()` qui règle son horizon.
      * Par défaut elle s'arrête à N-1, comme le classeur soumis ; choisir N-3 ou N-2 lui rend une ou
      * deux colonnes de plus, choisir N ou N+1 les lui retire.
      *
@@ -153,6 +165,42 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
             $depart,
             implode(', ', $proposables),
             $collectif->statut === 'adopte' ? '' : " (le collectif n'est pas adopté, il ne franchit pas son exercice)"
+        ));
+    }
+
+    /**
+     * Les années où la fenêtre peut s'arrêter. N+1 est le bord droit du classeur soumis ; N+2 est
+     * l'horizon du budget programme, celui que la grille CDMT prépare pour le triennium.
+     *
+     * N+2 se propose même quand l'exercice n'existe pas encore : ce n'est pas à l'état de décider si
+     * l'année vaut la peine d'être demandée, et sa note imprimera « aucun exercice » plutôt que de
+     * laisser croire à une colonne à 0 F.
+     *
+     * @return list<int>
+     */
+    public function finsProposables(CollectifBudgetaire $collectif): array
+    {
+        $n = (int) $collectif->exercice?->annee;
+
+        return $n ? [$n + 1, $n + 2] : [];
+    }
+
+    /**
+     * La fin est une fenêtre, pas une saison : hors des années proposables, l'état refuserait de
+     * deviner laquelle des colonnes absentes il devait inventer.
+     */
+    protected function verifierFin(CollectifBudgetaire $collectif, int $fin): void
+    {
+        $proposables = $this->finsProposables($collectif);
+        if ($proposables === [] || in_array($fin, $proposables, true)) {
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            "L'état du collectif %s ne peut pas s'arrêter en %d : années proposables %s.",
+            $collectif->numero,
+            $fin,
+            implode(', ', $proposables)
         ));
     }
 
@@ -217,9 +265,15 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
 
         $colonnes[] = [$cloture, [$annees['n1']], 'Prévisions ' . $annees['n1']];
 
+        // L'horizon que le modal peut ouvrir une deuxième année plus loin : le classeur soumis ne la
+        // porte pas, elle n'a ni réalisation ni taux — aucune décision ne l'a encore couverte.
+        if (isset($annees['n2'])) {
+            $colonnes[] = [$cloture, [$annees['n2']], 'Prévisions ' . $annees['n2']];
+        }
+
         if ($type === 'recette' && isset($annees['n'])) {
-            $colonnes[] = ['total', [$annees['n'], $annees['n1']],
-                'TOTAL ' . $annees['n'] . '-' . $annees['n1']];
+            $horizon = array_values(array_filter([$annees['n'], $annees['n1'], $annees['n2'] ?? null]));
+            $colonnes[] = ['total', $horizon, 'TOTAL ' . implode('-', $horizon)];
         }
 
         return $colonnes;
@@ -232,6 +286,65 @@ class CollectifBudgetaireService extends EtatBudgetaireGabarit
     protected function montantsParCode(string $type, int $annee, ?int $exerciceId): array
     {
         return $exerciceId === null ? [] : $this->parCode($type, $exerciceId);
+    }
+
+    /**
+     * Le masque est permanent côté dépenses, jamais côté recettes : la feuille des recettes est
+     * courte par nature et ses lignes à 0 F se lisent comme des émissions attendues (#97).
+     */
+    protected function masqueNulles(string $type): bool
+    {
+        return $type === 'depense';
+    }
+
+    /** Le joint de schéma : les parcs non migrés (#159 ①.5) ne portent pas encore la marque. */
+    protected function colonneDocument(): bool
+    {
+        return Schema::hasColumn('lignes_budgetaires', 'est_issue_document');
+    }
+
+    /**
+     * Les codes de la feuille marqués « issue du document » sur l'un des exercices qu'elle rend.
+     * Par CODE et non par ligne (#137) : la nomenclature est dupliquée d'un exercice à l'autre,
+     * alors que l'arbitrage du classeur porte sur l'imputation elle-même.
+     *
+     * `null` quand la colonne n'existe pas — le document est illisible, et effacer des lignes sur
+     * une preuve absente serait un mensonge de plus que l'état doit dire dans sa note.
+     *
+     * @param list<int> $annees
+     * @return array<string, true>|null
+     */
+    protected function codesDuDocument(string $type, array $annees): ?array
+    {
+        if (! $this->colonneDocument()) {
+            return null;
+        }
+        if ($annees === []) {
+            return [];
+        }
+
+        $ids = LigneBudgetaire::query()
+            ->where('est_issue_document', true)
+            ->whereHas('budget', fn($q) => $q->sansExercice()
+                ->whereHas('exercice', fn($e) => $e->whereIn('annee', $annees)))
+            ->whereHas('nomenclature', fn($q) => $q->sansExercice()->where('type', $type))
+            ->pluck('nomenclature_id')
+            ->unique();
+
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        $garde = [];
+        NomenclatureBudgetaire::query()
+            ->sansExercice()
+            ->whereIn('id', $ids)
+            ->pluck('code')
+            ->each(function ($code) use (&$garde) {
+                $garde[trim((string) $code)] = true;
+            });
+
+        return $garde;
     }
 
     /**
