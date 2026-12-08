@@ -12,6 +12,7 @@ use App\Traits\HasExercice;
 use Spatie\Activitylog\Traits\LogsActivity;
 use Spatie\Activitylog\LogOptions;
 use App\Traits\HasCorbeille;
+use App\Traits\HasMasque;
 
 class Action extends Model
 {
@@ -22,7 +23,30 @@ class Action extends Model
         return ['activites', 'objectifsSpecifiques'];
     }
 
-    use HasFactory, SoftDeletes, HasExercice, LogsActivity, HasCorbeille;
+    use HasFactory, SoftDeletes, HasExercice, LogsActivity, HasCorbeille, HasMasque;
+
+    /** #177 — masquer une action masque ses activités, qui masquent leurs tâches. */
+    public static function masqueEnfants(): array
+    {
+        return ['activites'];
+    }
+
+    /** Une action est au sommet de la branche : rien au-dessus d'elle ne la tient masquée. */
+    public static function masqueAscendants(): array
+    {
+        return [];
+    }
+
+    public static function masqueNom(): string
+    {
+        return "l'action";
+    }
+
+    /** Le droit qui ouvre « Masquer » / « Afficher » sur la ligne (#177 ②). */
+    public static function droitMasque(): string
+    {
+        return 'update_action';
+    }
 
     protected $table = 'actions';
 
@@ -44,6 +68,9 @@ class Action extends Model
     protected $casts = [
         'ordre' => 'integer',
         'actif' => 'boolean',
+        // #177 — hors `$fillable` volontairement : le masque se pose par `masquer()`, jamais par
+        //        une saisie. Un `create()` forgé ne doit pas pouvoir masquer une ligne.
+        'masquee' => 'boolean',
     ];
 
     protected static function booted(): void
@@ -278,6 +305,66 @@ class Action extends Model
     public function getTotalCpAttribute(): float
     {
         return $this->getTotalCp();
+    }
+
+    /**
+     * Motifs qui EMPÊCHENT de masquer l'action — liste vide = masquable. Règle de #72, étendue
+     * au sommet de la branche.
+     *
+     * AVOIR des activités ne bloque pas : ce sont les activités UTILISÉES qui bloquent. Le masque
+     * descend sur toute la branche (c'est la demande), donc une seule activité chiffrée suffit à
+     * faire sortir des crédits de l'état sans les faire sortir de la base.
+     *
+     * Les objectifs spécifiques ne sont PAS un motif, mesurés : 22 actions sur 22 de l'exercice
+     * 2026 en portent, aucune ne serait jamais masquable. Un objectif fait partie de la définition
+     * de l'action — il part avec elle — il ne la retient pas ouverte comme le fait un document.
+     *
+     * @return string[] motifs libellés, prêts à mettre dans le refus affiché
+     */
+    public function motifsDesactivation(): array
+    {
+        if (!$this->exists) {
+            return [];
+        }
+
+        $motifs = [];
+
+        foreach ($this->activitesDeLAction() as $activite) {
+            $motifsActivite = $activite->motifsDesactivation();
+            if ($motifsActivite !== []) {
+                $motifs[] = "son activité {$activite->code} : " . implode(' ; ', $motifsActivite);
+            }
+        }
+
+        $cdmt = (int) \Illuminate\Support\Facades\DB::table('cdmt_lignes')
+            ->where('action_id', $this->id)->count();
+        if ($cdmt > 0) {
+            $motifs[] = "$cdmt ligne(s) de CDMT la citent";
+        }
+
+        return $motifs;
+    }
+
+    /** Se masque sans rien casser ? */
+    public function estDesactivable(): bool
+    {
+        return $this->motifsDesactivation() === [];
+    }
+
+    /**
+     * Ses activités, hors portée exercice : #72 pose le même choix pour les tâches, une branche
+     * ne se juge pas à moitié. Mesuré sur kit_budget, aucun enfant ne change d'exercice — le
+     * balayage du masque, lui, reste borné à l'exercice de la ligne gestuelle.
+     */
+    public function activitesDeLAction(): \Illuminate\Support\Collection
+    {
+        return Activite::withoutGlobalScope('exercice')->where('action_id', $this->id)->get();
+    }
+
+    /** Sur quoi le masque de l'action se propage. */
+    public function activitesADesactiver(): \Illuminate\Support\Collection
+    {
+        return $this->activitesDeLAction();
     }
 
     public function getActivitylogOptions(): LogOptions

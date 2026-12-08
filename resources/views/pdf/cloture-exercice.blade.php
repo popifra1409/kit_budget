@@ -1,5 +1,5 @@
 @php
-    use App\Models\CbmtLigne;
+    use App\Models\TypeCbmt;
     use App\Services\Budget\EtatsClotureService;
 
     $f = fn ($v) => number_format((float) $v, 0, ',', ' ');
@@ -8,7 +8,7 @@
     $b = 'border:1px solid #888;padding:3px 4px;';
     $libelleTitre = fn ($titre) => $titre === 'sans'
         ? 'Sans titre (comptes à classer)'
-        : "Titre {$titre} — " . (CbmtLigne::TITRES_DEPENSES[$titre] ?? '');
+        : "Titre {$titre} — " . (TypeCbmt::intitule('depense', (int) $titre) ?? '');
 @endphp
 <!DOCTYPE html>
 <html>

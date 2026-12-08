@@ -2,6 +2,10 @@
 {{-- Aperçu LIVE de ce que le bouton écrirait : $lignes vient de la simulation (forcer = la case). --}}
 @php
     $f = fn ($v) => number_format((float) $v, 0, ',', ' ');
+    // #159 ⑤ — le MÊME gabarit sert à l'écran qui écrit (liste des tâches) et à la fiche des prévisions
+    // qui ne fait plus que lire. Sans ce drapeau, la fiche en lecture dirait « cochez la case » d'une
+    // case qui n'existe plus devant elle.
+    $peut_ecrire = $peut_ecrire ?? true;
     $ecritES = array_values(array_filter($lignes, fn ($l) => in_array($l['sort'], ['à écrire', 'document écrasé'], true)));
     // Une ligne du document change de `sort` dès que la case est cochée : la compter sur le seul mot
     // « protégée » rendait la branche « La case est cochée » inaccessible — l'avertissement le plus grave
@@ -38,7 +42,8 @@
     @if (! $ecraser && count($protegees) > 0)
         <p class="mb-2 text-warning-700 dark:text-warning-400">
             Les lignes marquées « document » portent un montant chiffré à la main au classeur : la
-            concordance le refuse. Cochez la case pour l'écraser, ou reprenez les tâches du compte —
+            concordance le refuse. {{ $peut_ecrire ? 'Cochez la case pour' : 'La case « écraser » de l\'écran des tâches permet de' }}
+            l'écraser, ou reprenez les tâches du compte —
             c'est la programmation qui doit rejoindre l'arbitrage, pas l'inverse.
         </p>
     @elseif ($ecraser && count($protegees) > 0)
@@ -94,6 +99,14 @@
             d'imputation dans ce classeur : {{ implode(', ', array_slice($rapport['codes_sans_ligne'], 0, 12)) }}
             {{ count($rapport['codes_sans_ligne']) > 12 ? '…' : '' }} — la règle ne crée jamais un crédit,
             créez la ligne (ou retirez le compte de la tâche).
+        </p>
+    @endif
+
+    @if (! $peut_ecrire)
+        <p class="mt-3 rounded-lg border border-gray-300 p-2 text-xs text-gray-600 dark:border-gray-700 dark:text-gray-400">
+            Cette fiche lit l'écart, elle ne l'écrit pas : la programmation part des tâches. Le geste
+            « Appliquer la programmation » est sur la liste des tâches (module Planification), pour tout
+            l'exercice.
         </p>
     @endif
 

@@ -169,6 +169,6 @@ class CdmtLigne extends Model
 
     public function getLibelleTitreAttribute(): string
     {
-        return $this->titre ? "Titre {$this->titre} — " . (CbmtLigne::TITRES_DEPENSES[$this->titre] ?? '') : 'Sans titre';
+        return $this->titre ? "Titre {$this->titre} — " . (TypeCbmt::libelles('depense')[$this->titre] ?? '') : 'Sans titre';
     }
 }

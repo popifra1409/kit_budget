@@ -335,7 +335,11 @@ class LignePrevisionRecette extends Model
         static::creating(function ($ligne) {
 
             if ($ligne->nomenclature_id && !$ligne->code_nomenclature) {
-                $nomenclature = \App\Models\NomenclatureBudgetaire::find($ligne->nomenclature_id);
+                // L'id est déjà un pointeur exact : le laisser traverser le scope 'exercice' faisait
+                // répondre « introuvable » — et donc une erreur 500 — dès qu'on ajoutait une ligne à
+                // une prévision d'un autre exercice que celui choisi dans le bandeau.
+                $nomenclature = \App\Models\NomenclatureBudgetaire::withoutGlobalScope('exercice')
+                    ->find($ligne->nomenclature_id);
 
                 if ($nomenclature) {
                     $ligne->code_nomenclature = $nomenclature->code;

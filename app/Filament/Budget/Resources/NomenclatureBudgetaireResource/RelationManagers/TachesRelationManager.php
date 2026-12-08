@@ -2,6 +2,7 @@
 
 namespace App\Filament\Budget\Resources\NomenclatureBudgetaireResource\RelationManagers;
 
+use App\Filament\Planification\Resources\Concerns\GesteMasque;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -10,6 +11,8 @@ use Filament\Tables\Table;
 
 class TachesRelationManager extends RelationManager
 {
+    use GesteMasque;
+
     protected static string $relationship = 'taches';
 
     protected static ?string $title = 'Cadre Logique';
@@ -95,13 +98,18 @@ class TachesRelationManager extends RelationManager
                     ->toggleable(),
             ])
             ->filters([
-                //
+                // #177 ② — la ligne masquée doit rester atteignable pour s'afficher.
+                static::filtreMasque(),
             ])
             ->headerActions([
                 // Pas de création depuis ici
             ])
             ->actions([
                 Tables\Actions\ViewAction::make(),
+
+                // #177 ② — la nomenclature se vide de ses tâches non utilisées, sans les perdre.
+                ...static::actionsMasque(),
+
                 Tables\Actions\Action::make('voir_details')
                     ->label('Voir détails complets')
                     ->icon('heroicon-o-eye')

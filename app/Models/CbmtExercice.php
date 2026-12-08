@@ -94,7 +94,7 @@ class CbmtExercice extends Model
     public function syntheseParTitres(string $nature): \Illuminate\Support\Collection
     {
         $colonnes = self::colonnesMontants();
-        $libelles = $nature === 'ressource' ? CbmtLigne::TITRES_RESSOURCES : CbmtLigne::TITRES_DEPENSES;
+        $libelles = $nature === 'ressource' ? TypeCbmt::libelles('ressource') : TypeCbmt::libelles('depense');
 
         return $this->lignes()
             ->where('nature', $nature)

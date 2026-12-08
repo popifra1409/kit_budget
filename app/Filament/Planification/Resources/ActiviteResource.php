@@ -3,6 +3,7 @@
 namespace App\Filament\Planification\Resources;
 
 use App\Filament\Planification\Resources\ActiviteResource\Pages;
+use App\Filament\Planification\Resources\Concerns\GesteMasque;
 use App\Models\Activite;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -16,6 +17,8 @@ use Filament\Notifications\Notification;
 
 class ActiviteResource extends Resource
 {
+    use GesteMasque;
+
     protected static ?string $model = Activite::class;
     protected static ?string $navigationIcon = 'heroicon-o-clipboard-document-list';
     protected static ?string $navigationLabel = 'Activités';
@@ -206,6 +209,8 @@ class ActiviteResource extends Resource
                     ->sortable(false)->toggleable(),
 
                 Tables\Columns\IconColumn::make('actif')->label('Actif')->boolean(),
+
+                static::colonneMasquee(),
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('exercice_id')
@@ -222,6 +227,8 @@ class ActiviteResource extends Resource
                 Tables\Filters\TernaryFilter::make('actif')
                     ->label('Actif')->placeholder('Tous')
                     ->trueLabel('Actifs')->falseLabel('Inactifs'),
+
+                static::filtreMasque(),
             ])
 
             // ════════════════════════════════════════════════════════
@@ -232,6 +239,9 @@ class ActiviteResource extends Resource
                 Tables\Actions\ActionGroup::make([
                     Tables\Actions\ViewAction::make(),
                     Tables\Actions\EditAction::make(),
+
+                    // #177 ② — le geste est sur la ligne : c'est la liste qui montre la branche.
+                    ...static::actionsMasque(),
                 ])
                     ->label('Actions')
                     ->icon('heroicon-m-ellipsis-vertical')

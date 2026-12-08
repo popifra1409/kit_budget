@@ -68,7 +68,7 @@ class CbmtLigne extends Model
             return 'Sans titre (nomenclature à classer)';
         }
 
-        $titres = $this->nature === 'ressource' ? self::TITRES_RESSOURCES : self::TITRES_DEPENSES;
+        $titres = $this->nature === 'ressource' ? TypeCbmt::libelles('ressource') : TypeCbmt::libelles('depense');
 
         return "Titre {$this->titre} — " . ($titres[$this->titre] ?? $this->libelle_titre ?? '');
     }

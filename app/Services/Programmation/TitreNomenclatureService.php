@@ -4,6 +4,7 @@
 namespace App\Services\Programmation;
 
 use App\Models\CbmtLigne;
+use App\Models\TypeCbmt;
 
 /**
  * Titre CBMT d'une ligne de nomenclature : celui saisi sur la ligne s'il existe,
@@ -47,7 +48,7 @@ class TitreNomenclatureService
     /** Options du sélecteur de titre selon le type de la nomenclature. */
     public static function options(?string $type): array
     {
-        $titres = $type === 'recette' ? CbmtLigne::TITRES_RESSOURCES : CbmtLigne::TITRES_DEPENSES;
+        $titres = $type === 'recette' ? TypeCbmt::libelles('ressource') : TypeCbmt::libelles('depense');
 
         return collect($titres)->mapWithKeys(fn($libelle, $numero) => [$numero => "Titre {$numero} — {$libelle}"])->all();
     }
@@ -58,7 +59,7 @@ class TitreNomenclatureService
             return null;
         }
 
-        $titres = $type === 'recette' ? CbmtLigne::TITRES_RESSOURCES : CbmtLigne::TITRES_DEPENSES;
+        $titres = $type === 'recette' ? TypeCbmt::libelles('ressource') : TypeCbmt::libelles('depense');
 
         return isset($titres[$titre]) ? "Titre {$titre} — {$titres[$titre]}" : "Titre {$titre}";
     }

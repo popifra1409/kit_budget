@@ -171,7 +171,7 @@ class SaisieRecettesAc extends Page
                 'touchee'   => $frappe !== null,
                 'sansCellule' => $c === null,
                 'ecartEmisReel' => $attendu - $encaisse,
-                'ecartReelAc'   => $encaisse - $ac,
+                'ecartAcReel'   => $ac - $encaisse,
             ];
         })->values()->all();
     }

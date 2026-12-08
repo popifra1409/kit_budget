@@ -8,6 +8,7 @@ use App\Models\CbmtLigne;
 use App\Models\CollectifBudgetaire;
 use App\Models\MouvementCollectif;
 use App\Models\VirementBudgetaire;
+use App\Models\TypeCbmt;
 use App\Services\ParametresExecution;
 use App\Services\Programmation\TitreNomenclatureService;
 use Illuminate\Support\Carbon;
@@ -276,7 +277,7 @@ class EtatMouvementsCreditsService
         }
 
         return collect($t)->sortKeys()->map(fn($l) => $l + [
-            'libelle' => $l['titre'] ? "Titre {$l['titre']} — " . (CbmtLigne::TITRES_DEPENSES[$l['titre']] ?? '') : 'Sans titre',
+            'libelle' => $l['titre'] ? "Titre {$l['titre']} — " . (TypeCbmt::libelles('depense')[$l['titre']] ?? '') : 'Sans titre',
             'solde'   => $l['augmentation'] - $l['reduction'],
         ])->values();
     }
@@ -288,7 +289,7 @@ class EtatMouvementsCreditsService
             ->groupBy(fn($r) => $r['titre'] ?? 0)
             ->sortKeys()
             ->map(fn($g, $titre) => [
-                'libelle'      => $titre ? "Titre {$titre} — " . (CbmtLigne::TITRES_RESSOURCES[$titre] ?? '') : 'Sans titre',
+                'libelle'      => $titre ? "Titre {$titre} — " . (TypeCbmt::libelles('ressource')[$titre] ?? '') : 'Sans titre',
                 'augmentation' => (float) $g->where('montant', '>', 0)->sum('montant'),
                 'reduction'    => (float) abs($g->where('montant', '<', 0)->sum('montant')),
                 'solde'        => (float) $g->sum('montant'),

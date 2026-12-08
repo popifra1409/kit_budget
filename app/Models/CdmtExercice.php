@@ -119,7 +119,7 @@ class CdmtExercice extends Model
             }
             $resultat[] = [
                 'titre'   => $titre,
-                'libelle' => $titre ? "Titre {$titre} — " . (CbmtLigne::TITRES_DEPENSES[$titre] ?? '') : 'Sans titre',
+                'libelle' => $titre ? "Titre {$titre} — " . (TypeCbmt::libelles('depense')[$titre] ?? '') : 'Sans titre',
                 'annees'  => $annees,
             ];
         }

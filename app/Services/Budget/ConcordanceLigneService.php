@@ -8,6 +8,7 @@ use App\Models\Budget;
 use App\Models\LigneBudgetaire;
 use App\Models\NomenclatureBudgetaire;
 use App\Models\Tache;
+use Filament\Notifications\Notification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -37,11 +38,22 @@ use Illuminate\Support\Facades\DB;
  * La clé de rapprochement est le CODE, jamais l'identifiant de nomenclature : `nomenclature_budgetaire`
  * porte une copie par exercice (#137), et deux lignes du même code dans le même budget sont refusées par
  * `LigneBudgetaire::interdireDoublonDeCode`.
+ *
+ * #159 ⑤.2 — ce que les portes empêchent d'écrire ne doit pas disparaître : `classerEcart()` rend les
+ * trois chiffres de l'écart (résorbable avant vote / relevant d'un collectif après vote / justifié, plus
+ * les AE sans ligne), et `alerterApresTache()` les dit au journal et à l'écran quand c'est le hook d'une
+ * tâche qui les découvre.
  */
 class ConcordanceLigneService
 {
     /** Vrai pendant que la concordance écrit : autorise à poser des montants sur un budget adopté. */
     public static bool $enCours = false;
+
+    /** #159 ⑤.2 — une seule alerte à l'écran par requête ; un import enregistre tâche par tâche. */
+    public static bool $alerteVue = false;
+
+    /** @var array<int, Budget|null> classeurs touchés, pour ne pas recharger la même fiche */
+    protected array $budgetsVifs = [];
 
     /** Statuts du budget où la programmation peut encore écrire la dotation. */
     public const PORTES = ['elaboration'];
@@ -349,6 +361,266 @@ class ConcordanceLigneService
                 $comptes
             )),
         ];
+    }
+
+    /**
+     * #159 ⑤ — les lignes que l'aperçu du bouton doit montrer, une par ligne touchée ou refusée.
+     *
+     * La simulation (`$appliquer = false`) remplit déjà `ecrites` et `refusees` ; ce qui manque, c'est
+     * le TRI et le MOT : un agent qui ouvre le modal doit lire en haut ce qui va bouger, et en bas ce
+     * que la règle refuse. Le document arbitré à la main passe avant le refus de porte, parce qu'il est
+     * écrasable par la case — le reste ne l'est pas.
+     *
+     * @param  array{comptes:list<array>}  $rapport
+     * @return list<array{compte:string,ligne:int,dotation:float,attendu:float,ecart:float,sort:string,priorite:int}>
+     */
+    public function lignesApercu(array $rapport, bool $ecraser = false): array
+    {
+        $lignes = [];
+
+        foreach ($rapport['comptes'] as $c) {
+            foreach ($c['ecrites'] as $e) {
+                $lignes[] = [
+                    'compte' => (string) $e['code'], 'ligne' => (int) $e['ligne'],
+                    'dotation' => (float) $e['avant'], 'attendu' => (float) $e['apres'],
+                    'ecart' => (float) $e['apres'] - (float) $e['avant'],
+                    'sort' => ($e['document_ecrase'] ?? false) ? 'document écrasé' : 'à écrire',
+                    'priorite' => ($e['document_ecrase'] ?? false) ? 1 : 0,
+                ];
+            }
+
+            foreach ($c['refusees'] as $x) {
+                $documentee = $x['refus'] === 'ligne_documentee';
+                $lignes[] = [
+                    'compte' => (string) $x['code'], 'ligne' => (int) $x['ligne'],
+                    'dotation' => (float) $x['avant'], 'attendu' => (float) $x['attendu'],
+                    'ecart' => 0.0,
+                    'sort' => match (true) {
+                        $documentee && $ecraser => 'document écrasé',
+                        $documentee => 'protégée (montant du document)',
+                        default => 'refusée : ' . $x['refus'],
+                    },
+                    'priorite' => $documentee ? 1 : 2,
+                ];
+            }
+        }
+
+        usort($lignes, fn($a, $b) => $a['priorite'] <=> $b['priorite'] ?: strcmp($a['compte'], $b['compte']));
+
+        return $lignes;
+    }
+
+    /** Les quatre colonnes à zéro — l'élément neutre de `fusionnerChiffres()`. */
+    public function chiffresNuls(): array
+    {
+        return ['resorbable' => 0.0, 'collectif' => 0.0, 'justifie' => 0.0, 'sans_ligne' => 0.0, 'causes' => []];
+    }
+
+    /**
+     * #159 ⑤.2 — les trois chiffres d'un compte : ce que la concordance écrit, ce qu'elle ne peut PAS
+     * écrire parce que seul un collectif le déplace, et ce qu'elle laisse en place à dessein.
+     *
+     * La répartition suit la CAUSE du refus, jamais son montant : `budget_verrouille` dit « la dotation a
+     * été votée » → collectif ; `ligne_collective`, `ligne_documentee`, `ligne_engagee`, `aucune_porteuse`
+     * disent « l'écart est voulu » → justifié. Un compte portant des AE sans aucune ligne n'est dans
+     * aucune des deux : c'est la mesure nouvelle, et le service ne crée jamais une ligne.
+     *
+     * @param  array{code:string,lignes:int,ae:float,ecrites:list<array>,refusees:list<array>}  $compte
+     * @return array{resorbable:float,collectif:float,justifie:float,sans_ligne:float,causes:array<string,int>}
+     */
+    public function chiffresDuCompte(array $compte): array
+    {
+        $chiffres = $this->chiffresNuls();
+
+        foreach ($compte['ecrites'] as $e) {
+            $chiffres['resorbable'] += (float) $e['apres'] - (float) $e['avant'];
+        }
+
+        foreach ($compte['refusees'] as $x) {
+            $delta = (float) $x['attendu'] - (float) $x['avant'];
+            $cle = $x['refus'] === 'budget_verrouille' ? 'collectif' : 'justifie';
+            $chiffres[$cle] += $delta;
+            $chiffres['causes'][$x['refus']] = ($chiffres['causes'][$x['refus']] ?? 0) + 1;
+        }
+
+        if (($compte['lignes'] ?? 0) === 0 && abs((float) $compte['ae']) >= self::TOLERANCE) {
+            $chiffres['sans_ligne'] += (float) $compte['ae'];
+            $chiffres['causes']['aucune_ligne'] = 1;
+        }
+
+        return $chiffres;
+    }
+
+    /** Addition signée de deux jeux de chiffres : les montants se cumulent, les causes aussi. */
+    public function fusionnerChiffres(array $a, array $b): array
+    {
+        $out = ['causes' => $a['causes']];
+        foreach (['resorbable', 'collectif', 'justifie', 'sans_ligne'] as $cle) {
+            $out[$cle] = (float) $a[$cle] + (float) $b[$cle];
+        }
+        foreach ($b['causes'] as $cause => $n) {
+            $out['causes'][$cause] = ($out['causes'][$cause] ?? 0) + $n;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Le même classement pour un budget entier (retour d'`alignerBudget`), avec le total qui doit tomber
+     * sur l'écart global : Σ AE des tâches porteuses − Σ des dotations.
+     *
+     * @param  array{comptes:list<array>}  $rapport
+     */
+    public function classerEcart(array $rapport): array
+    {
+        $chiffres = $this->chiffresNuls();
+        foreach ($rapport['comptes'] as $c) {
+            $chiffres = $this->fusionnerChiffres($chiffres, $this->chiffresDuCompte($c));
+        }
+        $chiffres['total'] = round($chiffres['resorbable'] + $chiffres['collectif']
+            + $chiffres['justifie'] + $chiffres['sans_ligne']);
+
+        return $chiffres;
+    }
+
+    /**
+     * #159 ⑤.2 — le hook `Tache::saved` ne doit jamais être MUET. Écrire une tâche sur un classeur voté
+     * est légitime (c'est exactement la mesure nouvelle) ; ce qui ne l'est pas, c'est que la ligne refuse
+     * en silence et que l'agent budgétise sur un écart qu'il n'a jamais vu.
+     *
+     * Donc : une ligne de journal par classeur dont l'écart a bougé, et — une seule fois par requête, pour
+     * qu'un import de 266 tâches n'empile pas 266 toasts — une notification qui nomme les trois chiffres.
+     * Ici il n'est JAMAIS écrit de montant : la correction se joue ailleurs (collectif, ou bouton des
+     * tâches tant que le classeur est en élaboration).
+     *
+     * @param  list<array>  $rapports  le retour plat d'`alignerApresTache` — un élément par compte touché
+     * @return list<array{budget:int,statut:string,chiffres:array<string,mixed>}> une entrée par alerte levée
+     */
+    public function alerterApresTache(Tache $tache, array $rapports): array
+    {
+        $alertes = [];
+
+        foreach ($rapports as $r) {
+            $budget = $this->budgetVif((int) $r['budget']);
+            if (! $budget) {
+                continue;
+            }
+
+            $chiffres = $this->fusionnerChiffres(
+                $alertes[$budget->id]['chiffres'] ?? $this->chiffresNuls(),
+                $this->chiffresDuCompte($r)
+            );
+            $reste = abs($chiffres['collectif']) + abs($chiffres['justifie']) + abs($chiffres['sans_ligne']);
+
+            if ($reste < self::TOLERANCE || $this->dejaJournalise($budget, $chiffres)) {
+                $alertes[$budget->id] = ['budget' => (int) $budget->id, 'statut' => (string) $budget->statut,
+                    'chiffres' => $chiffres, 'levee' => false];
+                continue;
+            }
+
+            ActivityLog::logAction($budget, 'concordance_ecart', [
+                'tache' => (string) $tache->code,
+                'compte' => (string) $r['code'],
+                'statut_budget' => (string) $budget->statut,
+                'collectif' => round($chiffres['collectif']),
+                'justifie' => round($chiffres['justifie']),
+                'sans_ligne' => round($chiffres['sans_ligne']),
+                'causes' => $chiffres['causes'],
+            ]);
+
+            $alertes[$budget->id] = ['budget' => (int) $budget->id, 'statut' => (string) $budget->statut,
+                'chiffres' => $chiffres, 'levee' => true];
+        }
+
+        // `array_filter` seul ne suffit pas : une entrée « levée = false » est un tableau non vide, donc vrai.
+        $alertee = array_values(array_filter($alertes, fn($a) => ($a['levee'] ?? false) === true));
+        if ($alertee !== [] && ! app()->runningInConsole() && ! static::$alerteVue) {
+            static::$alerteVue = true;
+            $this->notifierEcart($tache, $alertee);
+        }
+
+        return $alertee;
+    }
+
+    /** Un toast par requête : `ListTaches` et les imports sauvent tâche par tâche. */
+    protected function notifierEcart(Tache $tache, array $alertes): void
+    {
+        $f = fn($v) => number_format((float) $v, 0, ',', ' ');
+
+        $paragraphes = [];
+        foreach ($alertes as $a) {
+            $c = $a['chiffres'];
+            $budget = $this->budgetVif((int) $a['budget']);
+
+            $morceaux = [];
+            if (abs($c['collectif']) >= self::TOLERANCE) {
+                $morceaux[] = $f($c['collectif']) . ' F relèvent d\'un collectif (classeur « '
+                    . $a['statut'] . ' » : sa dotation a été votée)';
+            }
+            if (abs($c['justifie']) >= self::TOLERANCE) {
+                $morceaux[] = $f($c['justifie']) . ' F sont justifiés ('
+                    . implode(', ', array_map(fn($cause, $n) => "$cause ×$n", array_keys($c['causes']), $c['causes']))
+                    . ')';
+            }
+            if (abs($c['sans_ligne']) >= self::TOLERANCE) {
+                $morceaux[] = $f($c['sans_ligne']) . ' F sont portés par des AE sans ligne d\'imputation — '
+                    . 'une ligne à créer, la concordance n\'en crée jamais';
+            }
+
+            $paragraphes[] = 'Budget ' . $budget?->code . ' : ' . implode(' · ', $morceaux) . '.';
+        }
+
+        Notification::make()
+            ->title('La programmation ne joint pas les lignes budgétaires')
+            ->warning()->persistent()
+            ->body('La tâche ' . $tache->code . ' est enregistrée, mais ' . implode(' ', $paragraphes)
+                . ' Le budget initial d\'un classeur voté n\'est jamais écrasé : régularisez par un collectif, '
+                . 'ou appliquez la programmation depuis la liste des tâches tant que le classeur est en élaboration.')
+            ->send();
+    }
+
+    /** La dernière alerte de ce classeur dit-elle exactement les mêmes chiffres ? Alors rien de nouveau. */
+    protected function dejaJournalise(Budget $budget, array $chiffres): bool
+    {
+        $d = $this->detailsDe(
+            ActivityLog::query()
+                ->where('event', 'concordance_ecart')
+                ->where('subject_type', $budget->getMorphClass())
+                ->where('subject_id', $budget->id)
+                ->latest('id')
+                ->value('properties')
+        );
+
+        return (float) ($d['collectif'] ?? 0.0) === round($chiffres['collectif'], 2)
+            && (float) ($d['justifie'] ?? 0.0) === round($chiffres['justifie'], 2)
+            && (float) ($d['sans_ligne'] ?? 0.0) === round($chiffres['sans_ligne'], 2);
+    }
+
+    /**
+     * `properties` revient en chaîne depuis SQL nu, mais en COLLECTION hydratee depuis le modele de Spatie :
+     * le meme lecteur doit accepter les deux, ou la comparaison croit ne rien avoir deja journalise.
+     *
+     * @return array<string, mixed>
+     */
+    protected function detailsDe(mixed $properties): array
+    {
+        if (is_string($properties) || is_object($properties)) {
+            $properties = json_decode(json_encode($properties), true);
+        }
+
+        return (array) (is_array($properties) ? ($properties['details'] ?? []) : []);
+    }
+
+    /** Le classeur, hors du scope de l'exercice de travail — la concordance traverse l'exercice. */
+    protected function budgetVif(int $id): ?Budget
+    {
+        // `??=` rechargerait sans fin un classeur supprimé : le nul doit être mémoire aussi.
+        if (! array_key_exists($id, $this->budgetsVifs)) {
+            $this->budgetsVifs[$id] = Budget::withoutGlobalScope('exercice')
+                ->whereNull('deleted_at')->find($id);
+        }
+
+        return $this->budgetsVifs[$id];
     }
 
     /**

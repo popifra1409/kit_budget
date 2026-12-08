@@ -20,9 +20,10 @@ use Illuminate\Support\Facades\Schema;
  *    (numéro, date, pièce) — le seul où le numéro et la date ont un sens.
  *
  * La grille se lit contre le registre des recettes perçues par l'agent comptable : la colonne
- * « Recettes AC » est le montant porté au registre pour les mois retenus, l'écart AC la différence
- * avec l'encaissé saisi, et le taux le rapport AC ÷ Émission (la colonne « attendu » de la grille,
- * que l'impression nomme « Émission ») — c'est le registre, pas la saisie, qui
+ * « Recettes AC » est le montant porté au registre pour les mois retenus, l'écart AC ce que le
+ * registre porte EN PLUS de l'encaissé saisi (Recettes AC − Encaissé, positif quand l'AC a perçu
+ * davantage que ce que la saisie rend), et le taux le rapport AC ÷ Émission (la colonne « attendu »
+ * de la grille, que l'impression nomme « Émission ») — c'est le registre, pas la saisie, qui
  * sert de base à la projection budgétaire.
  *
  * La sélection de recettes (impression groupée) reste détaillée : le pointage porte sur les pièces.
@@ -367,7 +368,7 @@ class EtatRecettesSaisiesService
     {
         $c['ac'] = $c['cases_ac'] > 0 ? round((float) $c['percu_ac'], 2) : null;
         $c['ecart'] = round((float) $c['attendu'] - (float) $c['encaisse'], 2);
-        $c['ecart_ac'] = $c['ac'] === null ? null : round((float) $c['encaisse'] - (float) $c['percu_ac'], 2);
+        $c['ecart_ac'] = $c['ac'] === null ? null : round((float) $c['percu_ac'] - (float) $c['encaisse'], 2);
         $c['taux'] = $this->taux((float) $c['attendu'], (float) $c['percu_ac'], (int) $c['cases_ac']);
     }
 

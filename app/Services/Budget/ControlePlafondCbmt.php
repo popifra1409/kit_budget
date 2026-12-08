@@ -7,6 +7,7 @@ use App\Models\CbmtExercice;
 use App\Models\CbmtLigne;
 use App\Models\NomenclatureBudgetaire;
 use App\Models\PrevisionBudgetProgramme;
+use App\Models\TypeCbmt;
 use App\Services\Programmation\TitreNomenclatureService;
 
 /**
@@ -237,7 +238,7 @@ class ControlePlafondCbmt
 
     private function libelleTitre(string $nature, int $titre): string
     {
-        $titres = $nature === 'recette' ? CbmtLigne::TITRES_RESSOURCES : CbmtLigne::TITRES_DEPENSES;
+        $titres = $nature === 'recette' ? TypeCbmt::libelles('ressource') : TypeCbmt::libelles('depense');
 
         return $titres[$titre] ?? 'titre non nommé';
     }

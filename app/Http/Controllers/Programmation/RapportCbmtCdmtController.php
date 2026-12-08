@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Programmation;
 use App\Http\Controllers\Controller;
 use App\Models\CbmtLigne;
 use App\Models\CdmtExercice;
+use App\Models\TypeCbmt;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -17,7 +18,7 @@ class RapportCbmtCdmtController extends Controller
         $tableau9 = $cdmt->cbmtExercice->lignesRessources()->get()->groupBy('titre')
             ->map(fn($l, $t) => [
                 'titre' => $t,
-                'libelle' => CbmtLigne::TITRES_RESSOURCES[$t] ?? $l->first()->libelle_titre,
+                'libelle' => TypeCbmt::libelles('ressource')[$t] ?? $l->first()->libelle_titre,
                 'total_n_moins_1' => $l->sum('montant_n_moins_1'),
                 'total_n' => $l->sum('montant_n'),
                 'total_n_plus_1' => $l->sum('montant_n_plus_1'),
@@ -28,7 +29,7 @@ class RapportCbmtCdmtController extends Controller
         $tableau10 = $cdmt->cbmtExercice->lignesDepenses()->get()->groupBy('titre')
             ->map(fn($l, $t) => [
                 'titre' => $t,
-                'libelle' => CbmtLigne::TITRES_DEPENSES[$t] ?? $l->first()->libelle_titre,
+                'libelle' => TypeCbmt::libelles('depense')[$t] ?? $l->first()->libelle_titre,
                 'total_n_moins_1' => $l->sum('montant_n_moins_1'),
                 'total_n' => $l->sum('montant_n'),
                 'total_n_plus_1' => $l->sum('montant_n_plus_1'),

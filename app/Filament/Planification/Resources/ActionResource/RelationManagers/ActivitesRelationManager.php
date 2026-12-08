@@ -2,6 +2,7 @@
 
 namespace App\Filament\Planification\Resources\ActionResource\RelationManagers;
 
+use App\Filament\Planification\Resources\Concerns\GesteMasque;
 use App\Models\Activite;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -29,6 +30,8 @@ use Illuminate\Database\Eloquent\Builder;
  */
 class ActivitesRelationManager extends RelationManager
 {
+    use GesteMasque;
+
     protected static string $relationship = 'activites';
 
     protected static ?string $title = 'Activités';
@@ -96,6 +99,10 @@ class ActivitesRelationManager extends RelationManager
                 Tables\Columns\IconColumn::make('actif')->label('Actif')->boolean(),
             ])
             ->defaultSort('ordre')
+            ->filters([
+                // #177 ② — la ligne masquée doit rester atteignable pour s'afficher.
+                static::filtreMasque(),
+            ])
 
             ->headerActions([
                 Tables\Actions\CreateAction::make()
@@ -123,6 +130,9 @@ class ActivitesRelationManager extends RelationManager
                         ->url(fn(Activite $record) => \App\Filament\Planification\Resources\ActiviteResource::getUrl('edit', [
                             'record' => $record->getKey(),
                         ])),
+
+                    // #177 ② — le geste se pose ici, à l'endroit où l'on voit la branche.
+                    ...static::actionsMasque(),
 
                     Tables\Actions\DeleteAction::make()
                         ->visible(fn(Activite $record) => $record->estModifiable()

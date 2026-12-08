@@ -10,6 +10,7 @@ use App\Models\Exercice;
 use App\Models\LignePrevisionRecette;
 use App\Models\LigneBudgetaire;
 use App\Models\PrevisionRecette;
+use App\Models\TypeCbmt;
 use App\Services\Programmation\TitreNomenclatureService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -104,7 +105,7 @@ class CompteAdministratifService
                 'parTitre' => $this->parCle(
                     $recettes,
                     'titre',
-                    fn($t) => $t ? "Titre {$t} — " . (CbmtLigne::TITRES_RESSOURCES[$t] ?? '') : 'Sans titre',
+                    fn($t) => $t ? "Titre {$t} — " . (TypeCbmt::libelles('ressource')[$t] ?? '') : 'Sans titre',
                     ['initial', 'collectifs', 'definitif', 'attendu', 'recouvre', 'rar']
                 ),
                 'totaux'   => $totR,
@@ -114,7 +115,7 @@ class CompteAdministratifService
                 'parTitre' => $this->parCle(
                     $depenses,
                     'titre',
-                    fn($t) => $t ? "Titre {$t} — " . (CbmtLigne::TITRES_DEPENSES[$t] ?? '') : 'Sans titre',
+                    fn($t) => $t ? "Titre {$t} — " . (TypeCbmt::libelles('depense')[$t] ?? '') : 'Sans titre',
                     ['initial', 'collectifs', 'virements', 'definitif', 'engage', 'liquide', 'ordonnance', 'paye', 'reste_a_payer', 'report', 'annule']
                 ),
                 'parSousProgramme' => $this->parCle(
@@ -313,13 +314,13 @@ class CompteAdministratifService
                 'recettes' => $this->parCle(
                     $recettes->reject(fn($l) => in_array($l['titre'], array_merge(...array_values(self::RANGS_RECETTES)), true)),
                     'titre',
-                    fn($t) => $t ? "Titre {$t} — " . (CbmtLigne::TITRES_RESSOURCES[$t] ?? '') : 'Sans titre',
+                    fn($t) => $t ? "Titre {$t} — " . (TypeCbmt::libelles('ressource')[$t] ?? '') : 'Sans titre',
                     ['definitif', 'attendu', 'recouvre', 'encaisse_ac']
                 ),
                 'depenses' => $this->parCle(
                     $depenses->reject(fn($l) => in_array($l['titre'], array_merge(...array_values(self::RANGS_DEPENSES)), true)),
                     'titre',
-                    fn($t) => $t ? "Titre {$t} — " . (CbmtLigne::TITRES_DEPENSES[$t] ?? '') : 'Sans titre',
+                    fn($t) => $t ? "Titre {$t} — " . (TypeCbmt::libelles('depense')[$t] ?? '') : 'Sans titre',
                     ['definitif', 'engage', 'paye', 'reste_a_payer']
                 ),
             ],

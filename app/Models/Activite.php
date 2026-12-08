@@ -13,6 +13,7 @@ use App\Traits\HasExercice;
 use Spatie\Activitylog\Traits\LogsActivity;
 use Spatie\Activitylog\LogOptions;
 use App\Traits\HasCorbeille;
+use App\Traits\HasMasque;
 
 class Activite extends Model
 {
@@ -23,7 +24,36 @@ class Activite extends Model
         return ['extrants', 'taches'];
     }
 
-    use HasFactory, SoftDeletes, HasExercice, LogsActivity, HasWorkflow, HasCorbeille;
+    use HasFactory, SoftDeletes, HasExercice, LogsActivity, HasWorkflow, HasCorbeille, HasMasque;
+
+    /**
+     * #177 — masquer une activité masque ses tâches, et par elles ses sous-tâches.
+     *
+     * Les extrants ne sont pas de la partie, quoique la corbeille les emporte : #177 masque un
+     * ARBRE de programmation, pas une preuve. Un extrant est un document déposé, et le rendre
+     * invisible n'a jamais été demandé — ce serait retirer une pièce d'un dossier.
+     */
+    public static function masqueEnfants(): array
+    {
+        return ['taches'];
+    }
+
+    /** Une activité masquée par son action ne se ravive pas toute seule : `afficher()` refuse. */
+    public static function masqueAscendants(): array
+    {
+        return ['action'];
+    }
+
+    public static function masqueNom(): string
+    {
+        return "l'activité";
+    }
+
+    /** Le droit qui ouvre « Masquer » / « Afficher » sur la ligne (#177 ②). */
+    public static function droitMasque(): string
+    {
+        return 'update_activite';
+    }
 
     protected $table = 'activites';
 
@@ -46,6 +76,8 @@ class Activite extends Model
     protected $casts = [
         'ordre' => 'integer',
         'actif' => 'boolean',
+        // #177 — hors `$fillable` : le masque se pose par `masquer()`, jamais par une saisie.
+        'masquee' => 'boolean',
     ];
 
 

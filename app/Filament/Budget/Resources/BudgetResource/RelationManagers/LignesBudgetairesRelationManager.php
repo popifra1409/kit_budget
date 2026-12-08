@@ -45,15 +45,22 @@ class LignesBudgetairesRelationManager extends RelationManager
                                     ]);
                             })
                             ->getOptionLabelUsing(function ($value): ?string {
-                                $n = NomenclatureBudgetaire::find($value);
+                                $n = NomenclatureBudgetaire::withoutGlobalScope('exercice')->find($value);
                                 return $n ? "{$n->code} - {$n->libelle}" : null;
                             })
                             // ✅ Un code par budget : using() sait restaurer/recharger la ligne
                             //    de cette nomenclature, mais une AUTRE nomenclature portant le
                             //    même code créerait un doublon invisible dans les totaux.
+                            // Filament ÉVALUE chaque règle du tableau : la fermeture de validation
+                            // doit lui être RETOURNÉE, sinon il tente de résoudre [$attribute] et le
+                            // « Ajouter une ligne » meurt d'une ResolutionFailure (500) à l'ouverture.
                             ->rules([
-                                function (string $attribute, $value, \Closure $fail) {
-                                    $code = NomenclatureBudgetaire::withTrashed()->find($value)?->code;
+                                fn() => function (string $attribute, $value, \Closure $fail) {
+                                    // L'id vient du Select, qui propose les nomenclatures du BUDGET
+                                    // ouvert : le laisser traverser le scope de la couronne le rend
+                                    // invisible et la règle se tairait sur un vrai doublon.
+                                    $code = NomenclatureBudgetaire::withoutGlobalScope('exercice')
+                                        ->withTrashed()->find($value)?->code;
                                     if (!$code) return;
 
                                     $doublon = LigneBudgetaire::doublonDeCode(

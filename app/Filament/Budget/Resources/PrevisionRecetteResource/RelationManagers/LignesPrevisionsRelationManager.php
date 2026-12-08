@@ -56,8 +56,13 @@ class LignesPrevisionsRelationManager extends RelationManager
 
                         // ✅ Le code, pas seulement l'id : deux nomenclatures portant le
                         //    même code produiraient deux lignes identiques à l'écran.
-                        function (string $attribute, $value, \Closure $fail) use ($record) {
-                            $code = NomenclatureBudgetaire::withTrashed()->find($value)?->code;
+                        // Filament ÉVALUE chaque règle du tableau : il faut lui rendre la fermeture
+                        // de validation, pas la lui soumettre écrite nue. Écrite directement ici, elle
+                        // mourait d'un « Undefined variable $record » dès la construction du
+                        // formulaire — l'« Ajouter une ligne » répondait 500 avant toute saisie.
+                        fn($record) => function (string $attribute, $value, \Closure $fail) use ($record) {
+                            $code = NomenclatureBudgetaire::withoutGlobalScope('exercice')
+                                ->withTrashed()->find($value)?->code;
                             if (!$code) return;
 
                             $doublon = \App\Models\LignePrevisionRecette::doublonDeCode(
@@ -76,7 +81,8 @@ class LignesPrevisionsRelationManager extends RelationManager
                     ])
                     ->reactive()
                     ->afterStateUpdated(function ($state, callable $set) {
-                        $nomenclature = \App\Models\NomenclatureBudgetaire::find($state);
+                        $nomenclature = \App\Models\NomenclatureBudgetaire::withoutGlobalScope('exercice')
+                            ->find($state);
 
                         if ($nomenclature) {
                             $set('code_nomenclature', $nomenclature->code);
@@ -118,7 +124,8 @@ class LignesPrevisionsRelationManager extends RelationManager
     {
         // Remplir automatiquement code_nomenclature et libelle_nomenclature
         if (!empty($data['nomenclature_id'])) {
-            $nomenclature = NomenclatureBudgetaire::find($data['nomenclature_id']);
+            $nomenclature = NomenclatureBudgetaire::withoutGlobalScope('exercice')
+                ->find($data['nomenclature_id']);
             if ($nomenclature) {
                 $data['code_nomenclature'] = $nomenclature->code;
                 $data['libelle_nomenclature'] = $nomenclature->libelle;

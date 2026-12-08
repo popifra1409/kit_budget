@@ -11,6 +11,7 @@ use App\Traits\HasExercice;
 use Spatie\Activitylog\Traits\LogsActivity;
 use Spatie\Activitylog\LogOptions;
 use App\Traits\HasCorbeille;
+use App\Traits\HasMasque;
 
 class Tache extends Model
 {
@@ -21,7 +22,34 @@ class Tache extends Model
         return ['enfants'];
     }
 
-    use HasFactory, SoftDeletes, HasExercice, LogsActivity, HasCorbeille;
+    use HasFactory, SoftDeletes, HasExercice, LogsActivity, HasCorbeille, HasMasque;
+
+    /**
+     * #177 — une tâche masquée entraîne ses enfants. `enfants` et non `sousTaches` : la
+     * dé-ramification (#77) convertit une sous-tâche en tâche en laissant `parent_id` posé, et
+     * cette enfant-là doit partir avec sa parente.
+     */
+    public static function masqueEnfants(): array
+    {
+        return ['enfants'];
+    }
+
+    /** Deux arêtes montent d'une tâche : son activité, et la tâche dont elle est le rameau. */
+    public static function masqueAscendants(): array
+    {
+        return ['activite', 'parent'];
+    }
+
+    public static function masqueNom(): string
+    {
+        return 'la tâche';
+    }
+
+    /** Le droit qui ouvre « Masquer » / « Afficher » sur la ligne (#177 ②). */
+    public static function droitMasque(): string
+    {
+        return 'update_tache';
+    }
 
     protected $table = 'taches';
 
@@ -50,6 +78,8 @@ class Tache extends Model
         'cp' => 'decimal:2',
         'ordre' => 'integer',
         'actif' => 'boolean',
+        // #177 — hors `$fillable` : le masque se pose par `masquer()`, jamais par une saisie.
+        'masquee' => 'boolean',
     ];
 
     /**
@@ -210,9 +240,18 @@ class Tache extends Model
      * Une tâche principale n'est pas bloquée par le seul fait d'AVOIR des sous-tâches : elle est
      * bloquée si l'une d'elles est utilisée ; sinon la désactivation descend dessus (cascade).
      *
+     * La descente est Bornée par la piste parcourue. `parent_id` se choisit dans une liste de
+     * tâches et rien — ni contrainte en base, ni hook du modèle — n'écrit « pas ma descendante » :
+     * mesuré, 0 cycle dans les quatre parcs mais 32 sous-tâches parentées hors de leur activité sur
+     * kit_budget, donc la colonne s'écrit ailleurs que par le formulaire. Sans piste, un A→B→A fait
+     * recenser la même branche sans jamais revenir, jusqu'à saturer la mémoire.
+     *
+     * Un recroisement est un MOTIF, pas un silence : #72 comme #177 refusent sur liste non vide, et
+     * se taire ici rendrait masquable une branche dont on ne sait rien.
+     *
      * @return string[] motifs libellés, prêts à mettre dans le refus affiché
      */
-    public function motifsDesactivation(): array
+    public function motifsDesactivation(array $piste = []): array
     {
         if (!$this->exists) {
             return [];
@@ -221,8 +260,14 @@ class Tache extends Model
         $motifs = [];
         $fr = fn($v): string => number_format((float) $v, 0, ',', ' ') . ' FCFA';
 
+        $piste[] = (int) $this->id;
+
         foreach (static::withoutGlobalScope('exercice')->where('parent_id', $this->id)->get() as $sousTache) {
-            $motifsSousTache = $sousTache->motifsDesactivation();
+            if (in_array((int) $sousTache->id, $piste, true)) {
+                $motifs[] = "sa sous-tâche {$sousTache->code} : parentage en boucle, la branche se recroise";
+                continue;
+            }
+            $motifsSousTache = $sousTache->motifsDesactivation($piste);
             if ($motifsSousTache !== []) {
                 $motifs[] = "sa sous-tâche {$sousTache->code} : " . implode(' ; ', $motifsSousTache);
             }
@@ -440,11 +485,16 @@ class Tache extends Model
     /**
      * #159 — la ligne suit les tâches. Jamais au prix de la sauvegarde de la tâche : un échec de
      * concordance est journalisé, et `budget:aligner-lignes` rattrape l'écart affiché.
+     *
+     * L'alignement ne peut pas tout écrire (classeur voté, ligne issue d'un collectif ou engagée, compte
+     * sans ligne). Ce qui reste est dit — journal + alerte à l'écran — par `alerterApresTache()` : sans
+     * cela, la mesure nouvelle d'un budget voté refusait en silence et l'agent budgétait sur un trou.
      */
     protected static function concordanceApresTache(self $tache, string $origine): void
     {
         try {
-            app(\App\Services\Budget\ConcordanceLigneService::class)->alignerApresTache($tache, $origine);
+            $service = app(\App\Services\Budget\ConcordanceLigneService::class);
+            $service->alerterApresTache($tache, $service->alignerApresTache($tache, $origine));
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Concordance #159 : ligne non réalignée après la tâche', [
                 'tache' => $tache->code,

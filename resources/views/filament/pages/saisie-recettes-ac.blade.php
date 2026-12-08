@@ -133,8 +133,8 @@
             <div><span>Émissions du mois</span><b class="sa-emis">{{ $f($totaux['attendu']) }} F</b></div>
             <div><span>Recettes réelles</span><b class="sa-reel">{{ $f($totaux['encaisse']) }} F</b></div>
             <div><span>Perçues par l'AC</span><b class="sa-ac">{{ $f($totaux['ac']) }} F</b></div>
-            <div><span>Écart réelles ↔ AC</span>
-                <b>{{ $f($totaux['encaisse'] - $totaux['ac']) }} F</b></div>
+            <div><span>Écart AC − réelles</span>
+                <b>{{ $f($totaux['ac'] - $totaux['encaisse']) }} F</b></div>
         </div>
 
         <p class="sa-aide">
@@ -154,7 +154,7 @@
                     <th style="width:12%" class="num sa-reel">T. Recettes<br>réelles</th>
                     <th style="width:13%" class="num sa-ac">Recettes<br>de l'AC</th>
                     <th style="width:11%" class="num">Écart<br>Émis − Réel</th>
-                    <th style="width:11%" class="num">Écart<br>Réel − AC</th>
+                    <th style="width:11%" class="num">Écart<br>AC − Réel</th>
                 </tr>
             </thead>
             <tbody>
@@ -179,7 +179,7 @@
                                    @if ($colonneAbsente || ! $peutSaisir) disabled @endif>
                         </td>
                         <td class="num {{ $ecart($r['ecartEmisReel']) }}">{{ $f($r['ecartEmisReel']) }}</td>
-                        <td class="num {{ $ecart($r['ecartReelAc']) }}">{{ $f($r['ecartReelAc']) }}</td>
+                        <td class="num {{ $ecart($r['ecartAcReel']) }}">{{ $f($r['ecartAcReel']) }}</td>
                     </tr>
                 @empty
                     <tr>
@@ -199,8 +199,8 @@
                         <td class="num sa-ac">{{ $f($totaux['ac']) }}</td>
                         <td class="num {{ $ecart($totaux['attendu'] - $totaux['encaisse']) }}">
                             {{ $f($totaux['attendu'] - $totaux['encaisse']) }}</td>
-                        <td class="num {{ $ecart($totaux['encaisse'] - $totaux['ac']) }}">
-                            {{ $f($totaux['encaisse'] - $totaux['ac']) }}</td>
+                        <td class="num {{ $ecart($totaux['ac'] - $totaux['encaisse']) }}">
+                            {{ $f($totaux['ac'] - $totaux['encaisse']) }}</td>
                     </tr>
                 </tfoot>
             @endif
@@ -229,8 +229,9 @@
             (constaté à défaut d'encaissé), T. Recettes réelles = montant encaissé saisi dans le logiciel
             de gestion, Recettes de l'AC = montant porté au registre de l'Agent Comptable.
             Écart Émis − Réel = émission − encaissé (le reste à recouvrer du mois) ;
-            Écart Réel − AC = encaissé − perçu par l'AC (ce que la caisse dit avoir encaissé et que l'AC
-            n'a pas porté). Une case vide laisse la perception à <b>NULL</b> — rien n'est porté ;
+            Écart AC − Réel = perçu par l'AC − encaissé — positif quand le registre porte plus que la saisie,
+            négatif quand la caisse a encaissé un montant que l'AC n'a pas porté.
+            Une case vide laisse la perception à <b>NULL</b> — rien n'est porté ;
             un <b>0</b> tapé est une perception nulle saisie. Le GAB du tableau de suivi reste, lui,
             émission − perçu AC : les deux chiffres diffèrent de l'écart Émis − Réel du mois.
         </p>

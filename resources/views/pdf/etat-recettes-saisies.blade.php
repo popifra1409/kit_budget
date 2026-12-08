@@ -110,8 +110,9 @@
     <p class="gris">Une ligne par imputation : les recettes saisies sur un même code de nomenclature sont additionnées.
         « Recettes AC » = montant porté au registre des recettes perçues par l'agent comptable pour les mois retenus ;
         « — » quand le registre ne dit rien pour l'imputation — une case vide n'est pas un encaissement de 0 F.
-        Écart = Émission − Encaissé (négatif si l'encaissé dépasse l'émission). Écart AC = Encaissé − Recettes AC :
-        l'écart de la saisie au registre, à pointer. Taux AC = Recettes AC ÷ Émission — c'est le registre de l'AC,
+        Écart = Émission − Encaissé (négatif si l'encaissé dépasse l'émission). Écart AC = Recettes AC − Encaissé :
+        positif quand le registre porte plus que la saisie, négatif quand il porte moins — l'écart à pointer.
+        Taux AC = Recettes AC ÷ Émission — c'est le registre de l'AC,
         pas la saisie, qui sert de base à la projection budgétaire ; il reste en tiret tant que le registre est muet.
         « Aucune saisie : oubli ? » : la ligne est prévue pour la période sans aucune recette saisie.
         « Sans prévision pour la période » : des recettes sont saisies sur une ligne non prévue — vérifier l'imputation.

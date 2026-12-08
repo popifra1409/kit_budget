@@ -11,6 +11,7 @@ use App\Models\LigneBudgetaire;
 use App\Models\MouvementCollectif;
 use App\Models\NomenclatureBudgetaire;
 use App\Models\PrevisionRecette;
+use App\Models\TypeCbmt;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -148,7 +149,7 @@ class GenerationCbmtService
         }
 
         $titre = $this->titres->titreDe($nomenclature);
-        $titres = $nature === 'ressource' ? CbmtLigne::TITRES_RESSOURCES : CbmtLigne::TITRES_DEPENSES;
+        $titres = $nature === 'ressource' ? TypeCbmt::libelles('ressource') : TypeCbmt::libelles('depense');
 
         $ligne = CbmtLigne::firstOrNew([
             'cbmt_exercice_id' => $cbmt->id,

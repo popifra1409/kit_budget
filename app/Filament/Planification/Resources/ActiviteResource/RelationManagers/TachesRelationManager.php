@@ -3,6 +3,7 @@
 namespace App\Filament\Planification\Resources\ActiviteResource\RelationManagers;
 
 use App\Filament\Planification\Resources\Concerns\EmpecheTacheSansCredit;
+use App\Filament\Planification\Resources\Concerns\GesteMasque;
 use App\Models\NomenclatureBudgetaire;
 use App\Models\Service;
 use App\Models\Tache;
@@ -15,6 +16,7 @@ use Filament\Tables\Table;
 class TachesRelationManager extends RelationManager
 {
     use EmpecheTacheSansCredit;
+    use GesteMasque;
     protected static string $relationship = 'taches';
 
     protected static ?string $title = 'Tâches';
@@ -151,6 +153,8 @@ class TachesRelationManager extends RelationManager
                     'tache' => 'Tâches principales',
                     'sous_tache' => 'Sous-tâches',
                 ]),
+                // #177 ② — la ligne masquée doit rester atteignable pour s'afficher.
+                static::filtreMasque(),
             ])
             ->headerActions([
                 Tables\Actions\CreateAction::make()
@@ -163,6 +167,10 @@ class TachesRelationManager extends RelationManager
             ->actions([
                 Tables\Actions\ActionGroup::make([
                     Tables\Actions\EditAction::make(),
+
+                    // #177 ② — la tâche se masque de sa liste comme d'ici ; la sous-tâche suit.
+                    ...static::actionsMasque(),
+
                     Tables\Actions\DeleteAction::make(),
                 ])
                     ->label('Actions')

@@ -4,6 +4,7 @@ namespace App\Filament\Planification\Resources;
 
 use App\Filament\Planification\Resources\ActionResource\Pages;
 use App\Filament\Planification\Resources\Concerns\CreationActionSousProgramme;
+use App\Filament\Planification\Resources\Concerns\GesteMasque;
 use App\Models\Action;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -18,6 +19,8 @@ use Filament\Notifications\Notification;
 
 class ActionResource extends Resource
 {
+    use GesteMasque;
+
     protected static ?string $model = Action::class;
     protected static ?string $navigationIcon = 'heroicon-o-bolt';
     protected static ?string $navigationLabel = 'Actions';
@@ -317,6 +320,8 @@ class ActionResource extends Resource
                     ->toggleable()->sortable(false),
 
                 Tables\Columns\IconColumn::make('actif')->label('Actif')->boolean(),
+
+                static::colonneMasquee(),
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('exercice_id')
@@ -341,6 +346,8 @@ class ActionResource extends Resource
                 Tables\Filters\TernaryFilter::make('actif')
                     ->label('Actif')->placeholder('Tous')
                     ->trueLabel('Actifs')->falseLabel('Inactifs'),
+
+                static::filtreMasque(),
             ])
 
             // ════════════════════════════════════════════════════════
@@ -351,6 +358,10 @@ class ActionResource extends Resource
                 Tables\Actions\ActionGroup::make([
                     Tables\Actions\ViewAction::make(),
                     Tables\Actions\EditAction::make(),
+
+                    // #177 ② — le masque se pose et se retire sur la ligne, jamais depuis la fiche :
+                    // c'est la liste qui montre ce qui disparaît des états.
+                    ...static::actionsMasque(),
                 ])
                     ->label('Actions')
                     ->icon('heroicon-m-ellipsis-vertical')

@@ -3,6 +3,7 @@
 namespace App\Filament\Planification\Resources;
 
 use App\Filament\Planification\Resources\Concerns\EmpecheTacheSansCredit;
+use App\Filament\Planification\Resources\Concerns\GesteMasque;
 use App\Filament\Planification\Resources\TacheResource\Pages;
 use App\Models\Tache;
 use Filament\Forms;
@@ -17,6 +18,7 @@ use App\Models\Exercice;
 class TacheResource extends Resource
 {
     use EmpecheTacheSansCredit;
+    use GesteMasque;
 
     protected static ?string $model = Tache::class;
     protected static ?string $navigationIcon = 'heroicon-o-clipboard-document-check';
@@ -427,6 +429,8 @@ class TacheResource extends Resource
                     ->toggleable(),
 
                 Tables\Columns\IconColumn::make('actif')->label('Actif')->boolean()->sortable(),
+
+                static::colonneMasquee(),
             ])
             ->filters([
                 Tables\Filters\SelectFilter::make('exercice_id')
@@ -455,6 +459,8 @@ class TacheResource extends Resource
                 Tables\Filters\TernaryFilter::make('actif')
                     ->label('Actif')->placeholder('Tous')
                     ->trueLabel('Actifs')->falseLabel('Inactifs'),
+
+                static::filtreMasque(),
             ])
 
             // ════════════════════════════════════════════════════════
@@ -466,6 +472,9 @@ class TacheResource extends Resource
 
                     Tables\Actions\ViewAction::make(),
                     Tables\Actions\EditAction::make(),
+
+                    // #177 ② — le geste est sur la ligne : c'est la liste qui montre la branche.
+                    ...static::actionsMasque(),
 
                     // ── Voir les sous-tâches ──────────────────────
                     Tables\Actions\Action::make('voir_sous_taches')

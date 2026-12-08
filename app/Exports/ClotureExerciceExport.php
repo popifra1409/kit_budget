@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Models\CbmtLigne;
+use App\Models\TypeCbmt;
 use App\Services\Budget\EtatsClotureService;
 use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 
@@ -67,7 +68,7 @@ class ClotureExerciceExport implements WithMultipleSheets
         $rang = 2;
         foreach ($this->d['parTitre'] as $titre => $groupe) {
             $lignes[] = array_merge(
-                ['', $titre === 'sans' ? 'Sans titre' : "Titre {$titre} — " . (CbmtLigne::TITRES_DEPENSES[$titre] ?? ''), '', ''],
+                ['', $titre === 'sans' ? 'Sans titre' : "Titre {$titre} — " . (TypeCbmt::libelles('depense')[$titre] ?? ''), '', ''],
                 array_map(fn($col) => (float) $groupe->sum($col), $colonnes)
             );
             $gras[] = $rang++;

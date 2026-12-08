@@ -4,6 +4,7 @@ namespace App\Filament\Programmation\Resources\CbmtExerciceResource\RelationMana
 
 use App\Models\CbmtLigne;
 use App\Models\NomenclatureBudgetaire;
+use App\Models\TypeCbmt;
 use App\Services\Programmation\GenerationCbmtService;
 use App\Services\Programmation\TitreNomenclatureService;
 use Filament\Forms;
@@ -95,7 +96,7 @@ class LignesRelationManager extends RelationManager
 
         if ($n) {
             $titre = app(TitreNomenclatureService::class)->titreDe($n);
-            $titres = ($data['nature'] ?? null) === 'ressource' ? CbmtLigne::TITRES_RESSOURCES : CbmtLigne::TITRES_DEPENSES;
+            $titres = ($data['nature'] ?? null) === 'ressource' ? TypeCbmt::libelles('ressource') : TypeCbmt::libelles('depense');
 
             $data += [
                 'code'          => $n->code,

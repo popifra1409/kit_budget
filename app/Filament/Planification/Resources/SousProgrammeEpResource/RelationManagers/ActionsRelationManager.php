@@ -2,6 +2,7 @@
 
 namespace App\Filament\Planification\Resources\SousProgrammeEpResource\RelationManagers;
 
+use App\Filament\Planification\Resources\Concerns\GesteMasque;
 use App\Models\Action;
 use App\Models\Exercice;
 use Filament\Forms\Form;
@@ -12,6 +13,8 @@ use Illuminate\Database\Eloquent\Builder;
 
 class ActionsRelationManager extends RelationManager
 {
+    use GesteMasque;
+
     protected static string $relationship = 'actions';
 
     protected static ?string $title = 'Actions (classification budgétaire)';
@@ -49,6 +52,10 @@ class ActionsRelationManager extends RelationManager
                 Tables\Columns\TextColumn::make('activites_count')->counts('activites')->label('Nb. activités'),
             ])
             ->defaultSort('code')
+            ->filters([
+                // #177 ② — la ligne masquée doit rester atteignable pour s'afficher.
+                static::filtreMasque(),
+            ])
 
             ->headerActions([
                 Tables\Actions\CreateAction::make()
@@ -85,6 +92,9 @@ class ActionsRelationManager extends RelationManager
 
                     Tables\Actions\EditAction::make()
                         ->visible(fn() => auth()->user()->can('update_action')),
+
+                    // #177 ② — l'action se masque du sous-programme, et sa branche avec elle.
+                    ...static::actionsMasque(),
                 ])
                     ->label('Actions')
                     ->icon('heroicon-m-ellipsis-vertical')
