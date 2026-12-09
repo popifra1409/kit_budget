@@ -41,7 +41,7 @@ class ResponsableSelect
             ->searchable()
             ->preload()
             ->options(fn ($record) => static::options($record?->{$column}))
-            ->helperText('Table des personnels, et non des comptes : un agent sans accès peut être responsable. C\'est lui qu\'impriment le cadre logique étendu et les états des actions.');
+            ->helperText('Table des personnels, et non des comptes : un agent sans accès peut être responsable. C\'est lui qu\'impriment le cadre logique et les états des actions.');
     }
 
     /**

@@ -4,12 +4,11 @@
     </form>
 
     @php
+        $etat = $this->getRapportExercice();
         $rapport = $this->getRapport();
     @endphp
 
-    @if ($rapport)
-        @php $anomalies = $rapport->anomalies(); @endphp
-
+    @if ($etat || $rapport)
         {{-- Même structure que le PDF, habillée pour l'écran : une table par action, l'en-tête
              de l'action hors du tableau, l'activité en première colonne fusionnée à ses tâches.
              La version PDF se passe de rowspan (dompdf le coupe mal entre deux pages). --}}
@@ -39,57 +38,65 @@
         </style>
 
         <div class="cadre-logique-etendu mt-6 space-y-4">
-            <div class="fi-section rounded-xl bg-white p-4 text-sm dark:bg-gray-800">
-                <span class="font-semibold">{{ $rapport->titre() }}</span>
-                — exercice {{ $rapport->exercice->annee }}
-                · {{ count($rapport->lignes()) }} ligne(s) de tâche
-                @if ($anomalies['sans_budget'] !== [])
-                    · {{ count($anomalies['sans_budget']) }} sans compte lié
-                @endif
-                · AE total {{ $rapport->formatMontant($rapport->totalAe()) }}
-                · CP total {{ $rapport->formatMontant($rapport->totalCp()) }}
-            </div>
-
-            @if ($rapport->estVide())
-                <p class="text-sm italic">Aucune action rattachée à ce sous-programme pour cet exercice.</p>
-            @else
+            @if ($etat)
+                {{-- L'état entier rend des compteurs, pas des listes : c'est le nombre de lignes
+                     concernées, additionné sur les sous-programmes. --}}
+                @php $sansCompte = $etat->anomalies()['sans_budget']; $synthese = $etat->synthese(); @endphp
                 <div class="fi-section rounded-xl bg-white p-4 text-sm dark:bg-gray-800">
-                    <span class="font-semibold">Pilotage</span>
-                    <ul class="mt-1 list-inside">
-                        @foreach ($rapport->pilotage() as $ligne)
-                            <li>{{ $ligne['programme'] }} — {{ $ligne['pilote'] ?: 'agent non désigné' }}</li>
-                        @endforeach
-                    </ul>
-
-                    {{-- L'état descend sous ce titre : action, puis ses activités. --}}
-                    @include('filament.planification.pdf._cadre-logique-etendu-table', [
-                        'blocs' => $rapport->blocs(),
-                    ])
+                    <span class="font-semibold">{{ $etat->titre() }}</span>
+                    — {{ $etat->rapports()->count() }} sous-programme(s)
+                    · {{ $etat->nbLignes() }} ligne(s) de tâche
+                    @if ($sansCompte > 0)
+                        · {{ $sansCompte }} sans compte lié
+                    @endif
+                    · AE total {{ $etat->formatMontant($etat->totalAe()) }}
+                    · CP total {{ $etat->formatMontant($etat->totalCp()) }}
                 </div>
 
-                @if ($anomalies['reclassees'] !== [] || $anomalies['absentes'] !== [] || $anomalies['sans_budget'] !== [])
-                    <div class="fi-section rounded-xl bg-white p-4 text-xs dark:bg-gray-800">
-                        <span class="font-semibold">Points de vigilance</span>
-                        @if ($anomalies['reclassees'] !== [])
-                            <p>{{ count($anomalies['reclassees']) }} sous-tâche(s) sont imprimées sous l'activité de
-                                leur tâche mère alors que leur propre rattachement les donne à une autre activité
-                                ({{ collect($anomalies['reclassees'])->pluck('code')->unique()->implode(', ') }}).
-                                Les totaux suivent la hiérarchie de saisie, comme les agrégats du modèle.</p>
-                        @endif
-                        @if ($anomalies['absentes'] !== [])
-                            <p>{{ count($anomalies['absentes']) }} tâche(s) porteuse(s) de ces activités ne descendent
-                                d'aucune tâche de l'état.</p>
-                        @endif
-                        @if ($anomalies['sans_budget'] !== [])
-                            @php $codesHorsCredit = collect($anomalies['sans_budget'])->pluck('code')->unique()->values(); @endphp
-                            <p>{{ count($anomalies['sans_budget']) }} ligne(s) de ce sous-programme n'ont reçu jusqu'ici
-                                aucune nomenclature : elles sont bien imprimées ci-dessus, leur montant reste compté dans
-                                les totaux comme à l'écran de saisie, mais aucun compte du budget n'y correspond
-                                ({{ $codesHorsCredit->take(10)->implode(', ') }}{{ $codesHorsCredit->count() > 10 ? ', …' : '' }}).
-                                Reliez-leur un compte pour qu'elles aient une case de crédit.</p>
-                        @endif
-                    </div>
-                @endif
+                <div class="fi-section rounded-xl bg-white p-4 text-sm dark:bg-gray-800">
+                    <span class="font-semibold">Synthèse</span>
+                    <table class="mt-2">
+                        <thead>
+                            <tr>
+                                <th>Sous-programme</th>
+                                <th>Libellé</th>
+                                <th>Action(s)</th>
+                                <th>Ligne(s) de tâche</th>
+                                <th>Sans compte lié</th>
+                                <th>AE (FCFA)</th>
+                                <th>CP (FCFA)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($synthese as $ligne)
+                                <tr>
+                                    <td>{{ $ligne['code'] }}</td>
+                                    <td>{{ $ligne['libelle'] }}@if ($ligne['vide']) <span class="meta">— aucune action rattachée pour cet exercice</span>@endif</td>
+                                    <td class="num">{{ $ligne['actions'] }}</td>
+                                    <td class="num">{{ $ligne['lignes'] }}</td>
+                                    <td class="num">{{ $ligne['sans_compte'] }}</td>
+                                    <td class="num">{{ number_format($ligne['ae'], 0, ',', ' ') }}</td>
+                                    <td class="num">{{ number_format($ligne['cp'], 0, ',', ' ') }}</td>
+                                </tr>
+                            @endforeach
+                            <tr class="total">
+                                <td colspan="2">TOTAL de l'exercice {{ $etat->exercice->annee }}</td>
+                                <td class="num">{{ $synthese->sum('actions') }}</td>
+                                <td class="num">{{ $etat->nbLignes() }}</td>
+                                <td class="num">{{ $sansCompte }}</td>
+                                <td class="num">{{ number_format($etat->totalAe(), 0, ',', ' ') }}</td>
+                                <td class="num">{{ number_format($etat->totalCp(), 0, ',', ' ') }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                {{-- Chaque sous-programme est la section que rendrait son état seul. --}}
+                @foreach ($etat->rapports() as $un)
+                    @include('filament.planification.pages._cadre-logique-sous-programme', ['un' => $un])
+                @endforeach
+            @else
+                @include('filament.planification.pages._cadre-logique-sous-programme', ['un' => $rapport])
             @endif
         </div>
     @endif

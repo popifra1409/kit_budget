@@ -230,6 +230,12 @@ Route::middleware(['web', 'auth'])->group(function () {
             Route::get('/cadre-logique-etendu/{sousProgramme}/{exercice}/excel', [RapportController::class, 'cadreLogiqueEtenduExcel'])
                 ->name('cadre-logique-etendu.excel');
 
+            // Cadre logique de l'exercice : tous les sous-programmes dans un seul état
+            Route::get('/cadre-logique-exercice/{exercice}/pdf', [RapportController::class, 'cadreLogiqueExercicePdf'])
+                ->name('cadre-logique-exercice.pdf');
+            Route::get('/cadre-logique-exercice/{exercice}/excel', [RapportController::class, 'cadreLogiqueExerciceExcel'])
+                ->name('cadre-logique-exercice.excel');
+
             // États isolés des actions : un état (une page, un onglet) par action du sous-programme
             Route::get('/etats-actions/{sousProgramme}/{exercice}/pdf', [RapportController::class, 'etatsActionsPdf'])
                 ->name('etats-actions.pdf');

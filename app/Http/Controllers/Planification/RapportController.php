@@ -9,6 +9,7 @@ use App\Models\Exercice;
 use App\Models\PlanStrategiqueEp;
 use App\Models\SousProgrammeEp;
 use App\Services\Planification\CadreLogiqueEtendu;
+use App\Services\Planification\CadreLogiqueExercice;
 use App\Services\Planification\CadreLogiqueSousProgrammes;
 use App\Services\Planification\EtatsActionsSousProgramme;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -131,10 +132,33 @@ class RapportController extends Controller
     protected function cadreLogiqueEtenduNom(CadreLogiqueEtendu $rapport, string $extension): string
     {
         return sprintf(
-            'cadre-logique-etendu-%s-%d.%s',
+            'cadre-logique-%s-%d.%s',
             $rapport->sousProgramme->code,
             $rapport->exercice->annee,
             $extension
+        );
+    }
+
+    // ── Cadre logique de l'exercice : les sous-programmes dans un seul état ─────
+
+    public function cadreLogiqueExercicePdf(Exercice $exercice)
+    {
+        $rapport = new CadreLogiqueExercice($exercice);
+
+        $pdf = Pdf::loadView('filament.planification.pdf.cadre-logique-exercice', [
+            'rapport' => $rapport,
+        ])->setPaper('a4', 'landscape');
+
+        return $pdf->download($rapport->nomFichier().'.pdf');
+    }
+
+    public function cadreLogiqueExerciceExcel(Exercice $exercice)
+    {
+        $rapport = new CadreLogiqueExercice($exercice);
+
+        return Excel::download(
+            new \App\Exports\CadreLogique\CadreLogiqueExerciceExport($rapport),
+            $rapport->nomFichier().'.xlsx'
         );
     }
 

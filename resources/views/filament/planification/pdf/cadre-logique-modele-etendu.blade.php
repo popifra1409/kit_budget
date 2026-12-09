@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Cadre logique étendu — {{ $rapport->titre() }}</title>
+    <title>Cadre Logique exercice {{ $rapport->exercice->annee }} — {{ $rapport->titre() }}</title>
     <style>
         body { font-family: 'DejaVu Sans', sans-serif; font-size: 7.5px; }
         h1 { font-size: 13px; text-align: center; margin-bottom: 2px; }
@@ -37,7 +37,7 @@
     {{-- le chapeau cite déjà un nombre d'anomalies : elles se calculent avant lui --}}
     @php $anomalies = $rapport->anomalies(); @endphp
 
-    <h1>Cadre logique — modèle étendu</h1>
+    <h1>Cadre Logique exercice {{ $rapport->exercice->annee }}</h1>
     <p class="chapeau">
         {{ $rapport->titre() }} — exercice {{ $rapport->exercice->annee }}<br>
         {{ count($rapport->lignes()) }} ligne(s) de tâche ·
