@@ -46,7 +46,7 @@ class CorrectionDatesAction
             ->modalSubmitActionLabel('Appliquer l\'avenant de date')
             // La porte de l'avenant (la vivante, #329) : les refus de règles, eux, se lisent ici.
             ->visible(
-                fn () => auth()->user()?->can('creer_avenant_engagement')
+                fn () => auth()->user()?->can('create_avenant_engagement')
                     && $service()->estPossible($tete())
             )
             ->fillForm(function () use ($tete, $service) {
