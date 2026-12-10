@@ -148,6 +148,16 @@ class DecisionAdministrative extends Model
     ];
 
     /**
+     * Les dates que l'avenant de date (#199) seul peut déplacer sur une décision non
+     * brouillon : la liste blanche du hook `updating()` tient `date_engagement` et
+     * `date_validation`, pas la date de l'acte lui-même ni son effet.
+     */
+    public const COLONNES_AVENANT_DATE = ['date_decision', 'date_effet', 'date_fin'];
+
+    /** Marqueur posé par `CorrectionDatesService::appliquer()` — jamais par un formulaire. */
+    public bool $autorise_avenant_date = false;
+
+    /**
      * Mode de saisie réellement applicable à cette écriture : celui du formulaire
      * en cours, sinon celui de la base, sinon « calcule ».
      */
@@ -225,6 +235,21 @@ class DecisionAdministrative extends Model
             $modificationAutorisee = empty(array_diff($champsDirty, $champsAutorisesSansRestriction));
 
             if ($modificationAutorisee) return;
+
+            // #199 — l'avenant de date ouvre COLONNES_AVENANT_DATE au geste de correction, sans
+            // lever la garde de transmission : une décision partie au contrôle financier se
+            // refuse encore. La liste blanche du dessus reste fermée aux mêmes colonnes.
+            if ($decision->autorise_avenant_date && empty(array_diff(
+                $champsDirty,
+                [...$champsAutorisesSansRestriction, ...static::COLONNES_AVENANT_DATE]
+            ))) {
+                if ($decision->estEnCoursDeTransmission()
+                    && !auth()->user()?->can('force_update_decision_administrative')) {
+                    throw new \Exception('Modification interdite : décision en cours de transmission.');
+                }
+
+                return;
+            }
 
             if (
                 $decision->isDirty() &&

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Budget\Resources\EngagementResource\Pages;
 
+use App\Filament\Actions\CorrectionDatesAction;
 use App\Filament\Budget\Resources\EngagementResource;
 use Filament\Actions;
 use Filament\Resources\Pages\ViewRecord;
@@ -860,6 +861,17 @@ Les champs sont pré-remplis avec les valeurs actuelles — modifiez uniquement 
                             ->body('Une erreur est survenue. Aucune modification enregistrée.')->persistent()->send();
                     }
                 }),
+
+            // ══════════════════════════════════════════════════════════
+            // ✅ AVENANT « DATE » (#199) — la chaîne Engagement › Liquidation ›
+            //    Ordonnancement suit le même décalage. Logique métier :
+            //    App\Services\Budget\CorrectionDatesService, écran partagé :
+            //    App\Filament\Actions\CorrectionDatesAction (aussi sur le BC et la DA).
+            // ══════════════════════════════════════════════════════════
+            CorrectionDatesAction::make(
+                fn () => $this->record,
+                'filament.budget.resources.engagements.view'
+            ),
 
             // ── Voir les ordonnances ──────────────────────────────
             Actions\Action::make('voir_ordonnances')

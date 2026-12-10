@@ -2,6 +2,7 @@
 
 namespace App\Filament\Budget\Resources\BonCommandeResource\Pages;
 
+use App\Filament\Actions\CorrectionDatesAction;
 use App\Filament\Budget\Resources\BonCommandeResource;
 use App\Models\Transmission;
 use Filament\Actions;
@@ -128,6 +129,12 @@ class ViewBonCommande extends ViewRecord
                     $this->verificationsCache = null;
                     Notification::make()->title('✅ Données actualisées')->success()->send();
                 }),
+
+            // ── Avenant de date (#199) : la chaîne ELO suit l'ancre ──
+            CorrectionDatesAction::make(
+                fn () => $this->record,
+                'filament.budget.resources.bon-commandes.view'
+            ),
 
             // ── Modifier ──────────────────────────────────────
             Actions\EditAction::make()

@@ -138,6 +138,20 @@ class BonCommande extends Model
     ];
 
     /**
+     * Les dates que l'avenant de date (#199) seul peut déplacer sur un bon non brouillon.
+     * `date_engagement` et `date_validation` sont déjà dans la liste blanche du hook
+     * `updating()` ; `date_emission` et `date_livraison_prevue` non, parce qu'elles portent la
+     * date du bon lui-même — une saisie ordinaire ne doit pas les reprendre.
+     */
+    public const COLONNES_AVENANT_DATE = ['date_emission', 'date_livraison_prevue'];
+
+    /**
+     * Marqueur posé par `CorrectionDatesService::appliquer()` avant d'écrire, jamais par un
+     * formulaire : il ouvre `COLONNES_AVENANT_DATE` au hook `updating()` pour ce seul `save()`.
+     */
+    public bool $autorise_avenant_date = false;
+
+    /**
      * Relation : Type d'engagement
      */
     public function typeEngagement(): BelongsTo
@@ -631,7 +645,14 @@ class BonCommande extends Model
 
             // Vérifier si SEULEMENT des champs autorisés ont été modifiés
             $champsDirty = array_keys($bonCommande->getDirty());
-            $modificationAutorisee = empty(array_diff($champsDirty, $champsAutorisesSansRestriction));
+            $modificationAutorisee = empty(array_diff($champsDirty, $champsAutorisesSansRestriction))
+                // #199 — l'avenant de date reprend les dates du circuit : le geste est signalé
+                // par le service, pas par un rôle, et il ne touche aucun montant.
+                || ($bonCommande->autorise_avenant_date
+                    && empty(array_diff(
+                        $champsDirty,
+                        [...$champsAutorisesSansRestriction, ...static::COLONNES_AVENANT_DATE]
+                    )));
 
             // ✅ Si seuls les champs autorisés sont modifiés, autoriser la mise à jour
             if ($modificationAutorisee) {

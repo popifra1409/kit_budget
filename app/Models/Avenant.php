@@ -54,6 +54,9 @@ class Avenant extends Model
     /** Type de correction de l'avenant de changement de bénéficiaire. */
     public const TYPE_BENEFICIAIRE = 'beneficiaire';
 
+    /** Type de correction de l'avenant de date (#199) : les montants ne bougent pas. */
+    public const TYPE_DATE = 'date';
+
     protected $casts = [
         'montant_original' => 'decimal:2',
         'montant_corrige'  => 'decimal:2',
@@ -123,6 +126,12 @@ class Avenant extends Model
     public function estChangementBeneficiaire(): bool
     {
         return $this->type_correction === self::TYPE_BENEFICIAIRE;
+    }
+
+    /** Avenant de date (#199) : la chaîne est décalée, aucun montant n'est repris. */
+    public function estChangementDeDate(): bool
+    {
+        return $this->type_correction === self::TYPE_DATE;
     }
 
     // ── Appliquer l'avenant ───────────────────────────────────

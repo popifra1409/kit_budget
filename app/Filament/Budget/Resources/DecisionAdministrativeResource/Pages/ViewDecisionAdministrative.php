@@ -2,6 +2,7 @@
 
 namespace App\Filament\Budget\Resources\DecisionAdministrativeResource\Pages;
 
+use App\Filament\Actions\CorrectionDatesAction;
 use App\Filament\Budget\Resources\DecisionAdministrativeResource;
 use App\Models\Transmission;
 use Filament\Actions;
@@ -106,6 +107,12 @@ class ViewDecisionAdministrative extends ViewRecord
                 ->disabled()
                 ->visible(fn() => $this->estEnTransmission()),
 
+
+            // ── Avenant de date (#199) : la chaîne ELO suit l'ancre ──
+            CorrectionDatesAction::make(
+                fn () => $this->record,
+                'filament.budget.resources.decision-administratives.view'
+            ),
 
             // ── 🔒 Bouton si DA liée à un MD (bloquant) ─────────
             Actions\Action::make('modifier_bloque')

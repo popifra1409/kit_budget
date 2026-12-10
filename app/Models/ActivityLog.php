@@ -478,6 +478,11 @@ class ActivityLog extends SpatieActivity
             // ligne a bougé sans que personne n'ait saisi de montant.
             'concordance_ligne' => "Réalignement de la dotation {$du}{$type}"
                 . (($subject->code ?? null) ? " {$subject->code}" : ($num ? " N° {$num}" : '')),
+            // #199 — l'avenant de date déplace la chaîne et re-projette l'état de ligne. Sans ces
+            // deux lignes, le journal ne dirait qu'une date a changé : les colonnes `snapshot_`
+            // sont hors de `logOnly()` et exclues par `config/audit.php`.
+            'corriger_dates'    => "Avenant de date {$du}{$type}" . ($num ? " N° {$num}" : ''),
+            'gel_repose'        => "État de ligne re-projeté {$du}{$type}" . ($num ? " N° {$num}" : ''),
             default         => "{$action} sur {$type}" . ($num ? " N° {$num}" : ''),
         };
     }
