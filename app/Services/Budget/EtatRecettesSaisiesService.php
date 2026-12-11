@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\Schema;
  *  - « Par ligne de recettes » : une grille par CODE de nomenclature — les saisies d'un même code
  *    sont regroupées et sommées, rangées sous le bandeau de leur groupe de nomenclature, avec un
  *    sous-total par groupe. C'est l'état que l'on imprime pour pointer une période ;
+ *  - « Par mois » : la MÊME grille, mais la ligne est le mois de l'exercice. Les colonnes ne
+ *    changent pas et les douze lignes ferment sur le TOTAL de la grille par imputation ; ce grain
+ *    seul rend les cases (imputation × mois) prévues et jamais saisies ;
  *  - « Par débiteur » et « Chronologique » : le tableau détaillé, une ligne par recette saisie
  *    (numéro, date, pièce) — le seul où le numéro et la date ont un sens.
  *
@@ -33,7 +36,8 @@ class EtatRecettesSaisiesService
     public const MOIS = [1 => 'Janvier', 2 => 'Février', 3 => 'Mars', 4 => 'Avril', 5 => 'Mai', 6 => 'Juin',
         7 => 'Juillet', 8 => 'Août', 9 => 'Septembre', 10 => 'Octobre', 11 => 'Novembre', 12 => 'Décembre'];
 
-    public const REGROUPEMENTS = ['ligne' => 'Par ligne de recettes', 'debiteur' => 'Par débiteur / payeur', 'chronologique' => 'Chronologique'];
+    public const REGROUPEMENTS = ['ligne' => 'Par ligne de recettes', 'mois' => 'Par mois (montants consolidés)',
+        'debiteur' => 'Par débiteur / payeur', 'chronologique' => 'Chronologique'];
 
     public const PERIODES = ['mois' => 'Mois', 'trimestre' => 'Trimestre', 'semestre' => 'Semestre', 'annee' => 'Année entière'];
 
@@ -192,7 +196,7 @@ class EtatRecettesSaisiesService
         // La prévision est celle d'une période de l'exercice : sans exercice retenu (sélection) ou
         // avec un filtre débiteur (qui ne porte que sur une partie des saisies de la ligne), la
         // comparaison n'a plus de sens — c'est le tableau détaillé qui rend l'état.
-        $grille = $regroupement === 'ligne' && ! $ids && ! $tiersId && $exerciceId;
+        $grille = in_array($regroupement, ['ligne', 'mois'], true) && ! $ids && ! $tiersId && $exerciceId;
 
         $sections = $grille ? [] : match ($regroupement) {
             'debiteur' => $this->sectionsPlates($recettes->groupBy('debiteur')->sortKeys()),
@@ -210,7 +214,11 @@ class EtatRecettesSaisiesService
             'modele'       => $modele,
             'registre_ac'  => $registre,
             'selection'    => (bool) $ids,
-            'grille'       => $grille ? $this->parCode($recettes, $exerciceId, $mois, $groupeId, $registre) : null,
+            'grille'       => $grille
+                ? ($regroupement === 'mois'
+                    ? $this->parMois($recettes, $exerciceId, $mois, $groupeId, $registre)
+                    : $this->parCode($recettes, $exerciceId, $mois, $groupeId, $registre))
+                : null,
             'sections'     => $sections,
             'totaux' => [
                 'nombre'   => $recettes->count(),
@@ -321,7 +329,157 @@ class EtatRecettesSaisiesService
 
         $this->finaliser($totaux);
 
-        return ['groupes' => $groupes, 'lignes' => $lignes, 'totaux' => $totaux];
+        return ['forme' => 'code', 'groupes' => $groupes, 'lignes' => $lignes, 'totaux' => $totaux];
+    }
+
+    /**
+     * La grille par mois : les mêmes colonnes que parCode(), la ligne change — le mois de l'exercice
+     * remplace l'imputation. Elle se construit sur les mêmes lectures et les mêmes sauts (code de
+     * nomenclature vide, modèle retenu, case muette du registre), jamais en résumant la grille par
+     * code : résumer l'état qu'on doit rejoindre ne prouverait rien de ses trous.
+     *
+     * Ce que le grain du mois rend et que l'imputation ne peut pas dire : les cases
+     * (imputation × mois) prévues ce mois-là sans aucune saisie. Aucune des douze lignes n'est vide,
+     * c'est la case qui manque.
+     *
+     * Un mois hors 1..12 — une saisie datée en treizième, une prévision sans mois — ne se perd pas :
+     * il tombe en « Hors des douze mois », sinon la grille mensuelle ne fermerait plus sur le TOTAL
+     * de la grille par imputation, qui compte ces recettes-là.
+     *
+     * @return array{forme: string, groupes: list<array>, lignes: list<array>, totaux: array}
+     */
+    protected function parMois(Collection $recettes, int $exerciceId, ?array $mois,
+                               ?int $groupeId = null, bool $registre = true): array
+    {
+        $lignes = [];
+        foreach ($mois ?: range(1, 12) as $m) {
+            if (isset(self::MOIS[$m])) {
+                $lignes[(int) $m] = $this->caseMois((int) $m, self::MOIS[$m]);
+            }
+        }
+        $lignes['hors'] = $this->caseMois(0, 'Hors des douze mois de l\'exercice');
+
+        // La clé de rattachement d'un mois : un mois retenu, tout le reste se nomme au lieu de s'effacer.
+        $cle = fn (int $m): string => isset($lignes[$m]) ? (string) $m : 'hors';
+
+        foreach ($this->previsionsDePeriode($exerciceId, $mois) as $mensuelle) {
+            $ligne = $mensuelle->lignePrevisionRecette;
+            $code = trim((string) $ligne?->code_nomenclature);
+            if ($code === '') {
+                continue;
+            }
+
+            $groupe = $ligne?->nomenclature?->groupe;
+            if ($groupeId && $groupe?->id !== $groupeId) {
+                continue;
+            }
+
+            $l = $cle((int) $mensuelle->mois);
+            $lignes[$l]['prevision'] += (float) $mensuelle->montant_prevu;
+            $lignes[$l]['prev_montants'][$code]
+                = ($lignes[$l]['prev_montants'][$code] ?? 0.0) + (float) $mensuelle->montant_prevu;
+
+            if ($registre && $mensuelle->montant_percu_ac !== null) {
+                $lignes[$l]['percu_ac'] += (float) $mensuelle->montant_percu_ac;
+                $lignes[$l]['cases_ac']++;
+                $lignes[$l]['ac_codes'][$code] = true;
+            }
+        }
+
+        foreach ($recettes as $r) {
+            $l = $cle((int) $r['mois']);
+            $lignes[$l]['attendu'] += $r['attendu'];
+            $lignes[$l]['encaisse'] += $r['encaisse'];
+            $lignes[$l]['nombre']++;
+            $lignes[$l]['sai_codes'][$r['code'] !== '' ? $r['code'] : '(sans imputation)'] = true;
+        }
+
+        $rendues = [];
+        $union = [];
+        foreach ($lignes as $l => $c) {
+            if ($l === 'hors' && $c['nombre'] === 0 && $c['cases_ac'] === 0) {
+                continue;
+            }
+
+            // Une case prévue à 0 F n'est pas une attente : son silence n'est pas un oubli, et son
+            // imputation ne se compte pas — parCode() rend la même ligne en moins (rien à pointer).
+            $prevues = array_keys(array_filter($c['prev_montants'], fn ($m): bool => (float) $m > 0));
+            $saisies = array_keys($c['sai_codes']);
+
+            $c['codes'] = count(array_unique(array_merge($prevues, $saisies, array_keys($c['ac_codes']))));
+            $c['oublis'] = count(array_diff($prevues, $saisies));
+            $c['hors_prev'] = count(array_diff($saisies, $prevues));
+            foreach ($prevues as $code) {
+                $union[$code] = true;
+            }
+            foreach (array_merge($saisies, array_keys($c['ac_codes'])) as $code) {
+                $union[$code] = true;
+            }
+
+            $this->finaliser($c);
+            $c['libelle'] .= ' — ' . $c['codes'] . ' imputation(s), ' . $c['nombre'] . ' recette(s) saisie(s)';
+            $c['observation'] = $this->observationMois($c);
+            $rendues[] = $c;
+        }
+
+        $totaux = ['prevision' => 0.0, 'attendu' => 0.0, 'encaisse' => 0.0, 'percu_ac' => 0.0, 'cases_ac' => 0,
+            'ecart' => 0.0, 'nombre' => 0, 'codes' => count($union), 'oublis' => 0, 'hors_prev' => 0];
+        foreach ($rendues as $ligne) {
+            $this->accumuler($totaux, $ligne);
+            $totaux['oublis'] += $ligne['oublis'];
+            $totaux['hors_prev'] += $ligne['hors_prev'];
+        }
+        $this->finaliser($totaux);
+
+        return [
+            'forme' => 'mois',
+            // Un seul niveau, sans bandeau : `libelle` nul fait l'impression d'un tableau plat, comme
+            // les rendus détaillés — le TOTAL ferme sur les douze lignes, un sous-total le doublerait.
+            'groupes' => [['libelle' => null, 'lignes' => $rendues] + $totaux],
+            'lignes' => $rendues,
+            'totaux' => $totaux,
+        ];
+    }
+
+    /** Une ligne de la grille mensuelle, ouverte à zéro (le mois vide doit s'imprimer). */
+    protected function caseMois(int $m, string $libelle): array
+    {
+        return ['mois' => $m, 'code' => $m ? str_pad((string) $m, 2, '0', STR_PAD_LEFT) : '—',
+            'libelle' => $libelle, 'prevision' => 0.0, 'attendu' => 0.0, 'encaisse' => 0.0,
+            'percu_ac' => 0.0, 'cases_ac' => 0, 'ecart' => 0.0, 'nombre' => 0,
+            'prev_montants' => [], 'sai_codes' => [], 'ac_codes' => []];
+    }
+
+    /**
+     * Signaux du mois : les mêmes que l'imputation, plus les deux compteurs de cases que seul ce
+     * grain rend. La colonne Observation reste imprimable avec ces pointages, l'agent y ajoute sa
+     * mention à la main.
+     *
+     * @param array<string, mixed> $ligne
+     */
+    protected function observationMois(array $ligne): string
+    {
+        $signaux = [];
+
+        if ($ligne['nombre'] === 0 && $ligne['prevision'] > 0) {
+            $signaux[] = 'Aucune saisie du mois : oubli ?';
+        } elseif ($ligne['prevision'] <= 0 && $ligne['attendu'] > 0) {
+            $signaux[] = 'Sans prévision pour le mois : vérifier l\'imputation';
+        }
+
+        if ($ligne['encaisse'] > $ligne['attendu']) {
+            $signaux[] = 'Encaissé supérieur à l\'émission';
+        }
+
+        if ($ligne['oublis'] > 0) {
+            $signaux[] = $ligne['oublis'] . ' imputation(s) prévue(s) sans saisie';
+        }
+
+        if ($ligne['hors_prev'] > 0) {
+            $signaux[] = $ligne['hors_prev'] . ' imputation(s) saisie(s) sans prévision du mois';
+        }
+
+        return implode(' · ', $signaux);
     }
 
     /**

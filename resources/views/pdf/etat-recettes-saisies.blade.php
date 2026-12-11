@@ -8,6 +8,9 @@
     // Une case du registre vide n'est pas un 0 F : elle s'imprime en tiret, comme l'écart et le
     // taux qui en découlent.
     $signee = fn (?float $v) => $v === null ? '—' : ($v > 0 ? '+' : '') . $f($v);
+    // La grille se rend aussi bien par imputation que par mois : mêmes colonnes, seule la ligne
+    // change. Le rendu mensuel arrive sans bandeau de groupe (un `libelle` nul, comme en détaillé).
+    $parMois = ($grille['forme'] ?? 'code') === 'mois';
 @endphp
 <!DOCTYPE html>
 <html>
@@ -50,7 +53,7 @@
 </div>
 
 @if ($grille)
-    <h2>Recettes saisies par ligne de recettes — {{ $grille['totaux']['codes'] }} imputation(s), {{ $grille['totaux']['nombre'] }} recette(s) saisie(s)</h2>
+    <h2>{{ $parMois ? 'Recettes saisies par mois' : 'Recettes saisies par ligne de recettes' }} — {{ $grille['totaux']['codes'] }} imputation(s), {{ $grille['totaux']['nombre'] }} recette(s) saisie(s)</h2>
     @if (! $registre_ac)
         <p class="rouge">Le registre des recettes perçues par l'agent comptable n'est pas installé sur cette structure
             (migration non appliquée) : les colonnes « Recettes AC », « Écart AC » et « Taux AC » restent vides.</p>
@@ -65,7 +68,10 @@
         </thead>
         <tbody>
             @forelse ($grille['groupes'] as $s)
+                {{-- Le rendu mensuel est plat : pas de bandeau de groupe au-dessus des douze mois. --}}
+                @if ($s['libelle'] !== null)
                 <tr class="sur-groupe"><td colspan="10" style="{{ $b }}">{{ $s['libelle'] }} — {{ $s['codes'] }} imputation(s), {{ $s['nombre'] }} recette(s) saisie(s)</td></tr>
+                @endif
                 @foreach ($s['lignes'] as $l)
                     <tr>
                         <td style="{{ $b }}" class="centre">{{ $l['code'] }}</td>
@@ -80,6 +86,8 @@
                         <td style="{{ $b }}" class="{{ $l['observation'] !== '' ? 'rouge' : '' }}">{{ $l['observation'] }}</td>
                     </tr>
                 @endforeach
+                {{-- Pas de sous-total sous les douze mois : le TOTAL du bas ferme déjà sur elles. --}}
+                @if ($s['libelle'] !== null)
                 <tr class="sous-groupe">
                     <td colspan="2" style="{{ $b }}" class="num">Sous-total {{ $s['libelle'] }}</td>
                     <td style="{{ $b }}" class="num">{{ $f($s['prevision']) }}</td>
@@ -91,6 +99,7 @@
                     <td style="{{ $b }}" class="num">{{ $s['taux'] !== null ? number_format($s['taux'], 1, ',', ' ') . ' %' : '—' }}</td>
                     <td style="{{ $b }}"></td>
                 </tr>
+                @endif
             @empty
                 <tr><td colspan="10" style="{{ $b }}" class="centre gris">Aucune imputation prévue ni saisie pour la période retenue.</td></tr>
             @endforelse
@@ -117,6 +126,15 @@
         « Aucune saisie : oubli ? » : la ligne est prévue pour la période sans aucune recette saisie.
         « Sans prévision pour la période » : des recettes sont saisies sur une ligne non prévue — vérifier l'imputation.
         La colonne Observation reste libre pour le pointage à la main.</p>
+    @if ($parMois)
+        <p class="gris">La ligne est le mois de l'exercice : les mêmes colonnes, additionnées sur les mois retenus,
+            et un TOTAL qui doit se lire identique à l'état « Par ligne de recettes » de la même période.
+            Un mois non coché n'est pas un mois à 0 F, c'est un mois que l'état ne rend pas.
+            « N imputation(s) prévue(s) sans saisie » compte des cases (imputation × mois) : c'est le pointage
+            que seul ce grain rend — l'état par imputation ne voit que la ligne entière, jamais le mois manquant.
+            « Hors des douze mois de l'exercice » : une pièce ou une prévision datée hors janvier-décembre,
+            que la grille mensuelle aurait perdue.</p>
+    @endif
 @else
     <h2>Recettes saisies ({{ $totaux['nombre'] }})</h2>
     <table>

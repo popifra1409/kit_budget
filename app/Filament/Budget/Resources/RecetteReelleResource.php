@@ -474,7 +474,11 @@ class RecetteReelleResource extends Resource
                             ->default('mois')->inline()->required()->live()
                             // Un mois 11 n'est pas un trimestre : la tranche se retire dès que le
                             // type change, sinon l'état partirait sur une période inexistante.
-                            ->afterStateUpdated(fn(Forms\Set $set) => $set('periode', null)),
+                            ->afterStateUpdated(fn(Forms\Set $set) => $set('periode', null))
+                            // Sous « Par mois », les mois se cochent directement : laisser le couple
+                            // type/tranche agir en parallèle filtrerait l'état deux fois, dans un ordre
+                            // que plus personne ne lit.
+                            ->visible(fn(Get $get) => $get('regroupement') !== 'mois'),
 
                         Forms\Components\Select::make('periode')
                             ->label('Tranche')
@@ -484,13 +488,26 @@ class RecetteReelleResource extends Resource
                             // lit les options du champ — une seule source, le type change, la liste suit.
                             ->in(fn(Forms\Components\Select $component) => array_keys($component->getOptions()))
                             ->default(fn() => now()->month)
-                            ->visible(fn(Get $get) => $get('type_periode') !== 'annee')
+                            ->visible(fn(Get $get) => $get('type_periode') !== 'annee' && $get('regroupement') !== 'mois')
                             ->required(),
 
                         Forms\Components\Radio::make('regroupement')
                             ->label('Regroupement')
                             ->options(\App\Services\Budget\EtatRecettesSaisiesService::REGROUPEMENTS)
-                            ->default('ligne')->inline()->required(),
+                            ->default('ligne')->inline()->required()
+                            // La grille mensuelle remplace la période par un choix de mois : le radio
+                            // doit être vivant pour que les deux champs réagissent au clic.
+                            ->live(),
+
+                        // « Choisir les mois à afficher, ou toute l'année de l'exercice » : rien de
+                        // coché = les douze mois. Une case décochée n'est pas un mois à 0 F, c'est un
+                        // mois que l'état ne rend pas — le total se lit sur la sélection.
+                        Forms\Components\CheckboxList::make('mois')
+                            ->label('Mois à afficher (tous si aucun coché)')
+                            ->options(\App\Services\Budget\EtatRecettesSaisiesService::MOIS)
+                            ->columns(4)
+                            ->visible(fn(Get $get) => $get('regroupement') === 'mois')
+                            ->helperText('Sans coche, l\'état rend les douze mois de l\'exercice.'),
 
                         // « Recettes propres », « Subventions »… : les groupes sont la nomenclature de
                         // la structure, pas une liste de la maison. Un choix hors liste traverserait
@@ -513,13 +530,13 @@ class RecetteReelleResource extends Resource
                             // découpe pas par débiteur : ce filtre faisait silencieusement quitter la
                             // grille pour la feuille de pointage. La combinaison se refuse, elle ne se
                             // cache pas — les deux autres regroupements gardent le filtre.
-                            ->helperText('Réservé aux regroupements « Chronologique » et « Par débiteur » : sous « Par ligne de recettes », la prévision d\'une imputation ne se découpe pas entre débiteurs.')
+                            ->helperText('Réservé aux regroupements « Chronologique » et « Par débiteur » : sur une grille, la prévision d\'une imputation ne se découpe pas entre débiteurs.')
                             ->rule(function (callable $get): \Closure {
                                 return function (string $attribute, $value, \Closure $fail) use ($get) {
                                     // Le cadre n'appelle une règle `Closure` que sur une valeur présente :
                                     // un débiteur choisi puis vidé traverse ce contrôle sans refus (A15c).
-                                    if ((string) $get('regroupement') === 'ligne') {
-                                        $fail('Le regroupement « Par ligne de recettes » n\'admet pas de filtre débiteur : choisissez « Chronologique » ou « Par débiteur », ou videz ce champ.');
+                                    if (in_array((string) $get('regroupement'), ['ligne', 'mois'], true)) {
+                                        $fail('Le regroupement « ' . \App\Services\Budget\EtatRecettesSaisiesService::REGROUPEMENTS[(string) $get('regroupement')] . ' » n\'admet pas de filtre débiteur : choisissez « Chronologique » ou « Par débiteur », ou videz ce champ.');
                                     }
                                 };
                             }),
@@ -534,6 +551,9 @@ class RecetteReelleResource extends Resource
                         \App\Services\Budget\EtatRecettesSaisiesService::groupeChoisi(
                             isset($data['modele']) ? (string) $data['modele'] : null
                         ),
+                        // Le CheckboxList rend des clés de tableau PHP : hors liste, la consolidation
+                        // les filtre — telechargerEtat ne reçoit que des mois 1..12.
+                        array_values((array) ($data['mois'] ?? [])),
                     )),
             ])
             ->bulkActions([
@@ -773,14 +793,32 @@ class RecetteReelleResource extends Resource
     /** ✅ PDF de l'état des recettes saisies (contrôle de la saisie). */
     public static function telechargerEtat(?int $exerciceId, string $typePeriode, ?int $valeurPeriode,
                                            string $regroupement, ?int $tiersId, ?array $ids = null,
-                                           ?int $groupeId = null)
+                                           ?int $groupeId = null, ?array $moisChoisis = null)
     {
         $service = \App\Services\Budget\EtatRecettesSaisiesService::class;
+        $annee = (int) (Exercice::find($exerciceId)?->annee ?? now()->year);
 
         // Une sélection de pièces se pointe recette par recette : elle n'a pas de période à nommer.
         $periode = $ids
             ? ['mois' => null, 'libelle' => null]
-            : $service::periode($typePeriode, $valeurPeriode, (int) (Exercice::find($exerciceId)?->annee ?? now()->year));
+            : $service::periode($typePeriode, $valeurPeriode, $annee);
+
+        // Sous « Par mois », ce sont les mois cochés qui font la période : la liste remplace le
+        // couple type/tranche (les deux champs sont retirés du modal), et rien de coché laisse
+        // l'année entière — un mois non coché n'est pas un mois à 0 F.
+        if (! $ids && $regroupement === 'mois') {
+            $mois = array_values(array_unique(array_filter(
+                array_map('intval', (array) $moisChoisis),
+                fn (int $m): bool => isset($service::MOIS[$m])
+            )));
+            sort($mois);
+
+            $periode = ['mois' => $mois ?: null, 'libelle' => match (true) {
+                $mois === [] => 'Année ' . $annee,
+                count($mois) === 1 => $service::MOIS[$mois[0]] . ' ' . $annee,
+                default => implode(', ', array_map(fn (int $m): string => $service::MOIS[$m], $mois)) . ' ' . $annee,
+            }];
+        }
 
         $etat = app($service)->construire($exerciceId, $periode['mois'], $regroupement, $tiersId, $ids,
             $periode['libelle'], $groupeId);
@@ -791,7 +829,11 @@ class RecetteReelleResource extends Resource
 
         // Le modèle choisi se lit dans le nom du fichier : deux états imprimés le même jour ne
         // doivent pas se recouvrir sans qu'on sache lequel ne porte que sur les subventions.
-        $suffixe = $ids ? 'selection' : $typePeriode . ($valeurPeriode ? str_pad((string) $valeurPeriode, 2, '0', STR_PAD_LEFT) : '');
+        $suffixe = $ids
+            ? 'selection'
+            : ($regroupement === 'mois'
+                ? 'mois_' . ($periode['mois'] ? implode('-', $periode['mois']) : 'annee')
+                : $typePeriode . ($valeurPeriode ? str_pad((string) $valeurPeriode, 2, '0', STR_PAD_LEFT) : ''));
         $suffixe .= $etat['modele'] ? '_' . \Illuminate\Support\Str::slug($etat['modele']) : '';
 
         return response()->streamDownload(fn() => print($pdf->output()), "recettes_saisies_{$suffixe}_" . now()->format('Ymd_His') . '.pdf');
