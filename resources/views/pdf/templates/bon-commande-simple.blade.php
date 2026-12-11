@@ -76,13 +76,15 @@ if (!$modeArrondi) {
 }
 
 // ── Créateur ─────────────────────────────────────────────
-$dateImpression = now()->format('d/m/Y à H:i');
+$dateImpression = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($bonCommande, now())->format('d/m/Y à H:i');
 $createur = null; $nomCreateur = '—'; $dateCreation = '—';
 if ($bonCommande->created_by ?? null) $createur = \App\Models\User::find($bonCommande->created_by);
 if (!$createur && ($bonCommande->user_id ?? null)) $createur = \App\Models\User::find($bonCommande->user_id);
 if ($createur) $nomCreateur = $createur->username ?? $createur->login ?? $createur->name ?? '—';
 if ($bonCommande->created_at)
-    $dateCreation = \Carbon\Carbon::parse($bonCommande->created_at)->format('d/m/Y à H:i');
+    $dateCreation = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($bonCommande, $bonCommande->created_at)->format('d/m/Y à H:i');
 
 
 // ─────────────────────────────────────────────────────────

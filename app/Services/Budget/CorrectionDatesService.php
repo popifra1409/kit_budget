@@ -162,6 +162,46 @@ class CorrectionDatesService
     ];
 
     /**
+     * La date du pied de page : le jour suit l'ancre corrigee, l'heure reste celle de l'audit.
+     *
+     * @param  Model|null  $piece  la piece que l'on imprime
+     * @param  mixed       $audit  l'heure de reference (now() pour l'impression, created_at pour la creation)
+     */
+    public static function datePiedDePage(?Model $piece, $audit): ?Carbon
+    {
+        $portee = self::datePortee($piece);
+        $audit = $audit === null ? null : Carbon::parse($audit);
+
+        if ($audit === null) {
+            return $portee;
+        }
+        if ($portee === null) {
+            return $audit;
+        }
+
+        return $audit
+            ->setDate($portee->year, $portee->month, $portee->day)
+            ->setTime($audit->hour, $audit->minute, $audit->second);
+    }
+
+    /** L'ancre du circuit pour cette piece, ou null si la piece n'a pas d'ancre declaree. */
+    public static function datePortee(?Model $piece): ?Carbon
+    {
+        if ($piece === null) {
+            return null;
+        }
+
+        $reglage = self::CIRCUIT[$piece::class] ?? null;
+        if ($reglage === null) {
+            return null;
+        }
+
+        $valeur = $piece->getAttribute($reglage['ancre']);
+
+        return $valeur === null ? null : Carbon::parse($valeur);
+    }
+
+    /**
      * La prévision complète — aucune écriture, aucun `save()`, tout se lit.
      *
      * @param  Model  $source       BonCommande | DecisionAdministrative | Engagement

@@ -259,6 +259,9 @@ class EngagementResource extends Resource
             // ])
             // ->defaultGroup("statut")
             ->deferLoading()
+            // Le drapeau « OP » se lit sur la ligne sans requête par ligne : l'existence d'une
+            // ordonnance arrive déjà chargée, corbeille exclue comme le badge de « Voir OP ».
+            ->modifyQueryUsing(fn ($query) => $query->withExists('ordonnancesPaiement as op_exists'))
             ->columns([
                 Tables\Columns\TextColumn::make('numero')
                     ->label('N° Engagement')->searchable(isIndividual: true)->sortable()->weight('bold')->copyable()->toggleable(),
@@ -308,6 +311,10 @@ class EngagementResource extends Resource
                         'annule'     => 'Annulé',
                         default      => $state,
                     })->toggleable(),
+                Tables\Columns\IconColumn::make('op_exists')
+                    ->label('OP émise')
+                    ->boolean()
+                    ->toggleable(),
             ])
             ->filters([
                 Tables\Filters\Filter::make('periode')
@@ -379,6 +386,15 @@ class EngagementResource extends Resource
                     ->label('Statut')
                     ->options(['provisoire' => 'Provisoire', 'definitif' => 'Définitif', 'annule' => 'Annulé']),
 
+                Tables\Filters\TernaryFilter::make('op_emise')
+                    ->label('Ordonnance de paiement')
+                    ->placeholder('Toutes les lignes')
+                    ->trueLabel('Ayant déjà une OP')
+                    ->falseLabel('Sans OP')
+                    ->queries(
+                        true: fn ($query) => $query->whereHas('ordonnancesPaiement'),
+                        false: fn ($query) => $query->whereDoesntHave('ordonnancesPaiement'),
+                    ),
                 Tables\Filters\SelectFilter::make('exercice_id')
                     ->label('Exercice')->relationship('exercice', 'annee')
                     ->searchable()->preload()->placeholder('Tous les exercices')
@@ -657,6 +673,7 @@ class EngagementResource extends Resource
                                     ->default(fn() => \App\Models\EtatConfig::defautPour('fiche_performance')?->code)
                                     ->required()->helperText('⭐ = modèle par défaut'),
                             ])
+                            ->modalSubmitActionLabel('Télécharger')
                             ->action(
                                 fn(array $data, $record, $livewire) =>
                                 $livewire->dispatch('open-url-new-tab', url: route('pdf.telecharger', ['etat' => $data['variante'], 'id' => $record->id]))
@@ -671,6 +688,7 @@ class EngagementResource extends Resource
                                     ->default(fn() => \App\Models\EtatConfig::defautPour('fiche_performance')?->code)
                                     ->required()->helperText('⭐ = modèle par défaut'),
                             ])
+                            ->modalSubmitActionLabel('Afficher')
                             ->action(
                                 fn(array $data, $record, $livewire) =>
                                 $livewire->dispatch('open-url-new-tab', url: route('pdf.afficher', ['etat' => $data['variante'], 'id' => $record->id]))

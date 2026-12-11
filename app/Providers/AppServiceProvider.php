@@ -7,6 +7,8 @@ use Illuminate\Support\ServiceProvider;
 use Filament\Support\Assets\Css;
 use Filament\Support\Assets\Js;
 use Filament\Support\Facades\FilamentAsset;
+use Filament\Support\Facades\FilamentColor;
+use Filament\Support\Colors\Color;
 use Filament\Support\Facades\FilamentView;
 use Illuminate\Support\Facades\Blade;
 use App\Models\LignePrevisionRecette;
@@ -243,6 +245,14 @@ class AppServiceProvider extends ServiceProvider
         // Enregistrer le CSS personnalisé
         FilamentAsset::register([
             Css::make('custom-theme', resource_path('css/filament/admin/theme.css')),
+        ]);
+
+        // « secondary » n'est pas une palette de Filament (les six par défaut sont
+        // primary/gray/info/success/warning/danger) : sans elle, un bouton ->color('secondary')
+        // rend rgba(var(--secondary-600),1) — variable jamais émise — donc fond transparent
+        // et texte blanc. Enregistrée ici, elle vaut pour les neuf panneaux.
+        FilamentColor::register([
+            'secondary' => Color::hex('#475569'),
         ]);
 
         \Livewire\Livewire::component(

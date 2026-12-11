@@ -192,7 +192,8 @@ if (in_array($codeTypeEngagement, ['LC', 'DL', 'DM', 'MA'])) {
 }
 
 // ── Pied de page : créateur et dates ─────────────────────
-$dateImpression  = now()->format('d/m/Y à H:i');
+$dateImpression  = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($engagement, now())->format('d/m/Y à H:i');
 $dateCreation    = '—';
 $nomCreateur     = '—';
 $numeroDocument  = $numeroDoc ?? $numeroEngagement;
@@ -216,8 +217,10 @@ if ($createurId) {
 $createdAt = $engagement->engageable?->created_at
     ?? $engagement->created_at;
 
+$pieceSource = $engagement->engageable ?? $engagement;
 if ($createdAt) {
-    $dateCreation = \Carbon\Carbon::parse($createdAt)->format('d/m/Y à H:i');
+    $dateCreation = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($pieceSource, $createdAt)->format('d/m/Y à H:i');
 }
 
 @endphp

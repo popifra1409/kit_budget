@@ -224,7 +224,8 @@ $montantEngage     = (float) ($engagement->montant_engage ?? 0);
     }
 
     // ── Pied de page : créateur et dates ─────────────────────
-    $dateImpression = now()->format('d/m/Y à H:i');
+    $dateImpression = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($ordonnance, now())->format('d/m/Y à H:i');
     $dateCreation = '—';
     $nomCreateur = '—';
     $sigle = $parametres->sigle ?? 'CHUY';
@@ -242,9 +243,11 @@ $montantEngage     = (float) ($engagement->montant_engage ?? 0);
     }
     }
 
+    $pieceSource = $documentSource ?? $ordonnance;
     $createdAt = $documentSource?->created_at ?? $ordonnance->created_at;
     if ($createdAt) {
-    $dateCreation = \Carbon\Carbon::parse($createdAt)->format('d/m/Y à H:i');
+    $dateCreation = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($pieceSource, $createdAt)->format('d/m/Y à H:i');
     }
     @endphp
 

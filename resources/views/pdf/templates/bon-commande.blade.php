@@ -49,7 +49,8 @@ if (!$logoOverride && $parametres?->logo) {
 
 $service        = $donnees['service']         ?? ($bonCommande->serviceDemandeur->nom      ?? 'DIRECTION GENERALE');
 $numeroBca      = $donnees['numero_bca']      ?? ($bonCommande->numero                     ?? '.........');
-$dateImpression = now()->format('d/m/Y à H:i');
+$dateImpression = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($bonCommande, now())->format('d/m/Y à H:i');
 $prestataireNom = $donnees['prestataire_nom'] ?? ($bonCommande->fournisseur->raison_sociale ?? '');
 
 $montantHt        = (float)($bonCommande->montant_ht  ?? 0);

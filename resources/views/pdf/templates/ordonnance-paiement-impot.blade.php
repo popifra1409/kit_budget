@@ -204,7 +204,8 @@ $labelTsr = $tauxTsr > 0
 $parametres = \App\Models\ParametresStructure::where('actif', true)->first();
 
 // ── Pied de page ──────────────────────────────────────────
-$dateImpression = now()->format('d/m/Y à H:i');
+$dateImpression = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($ordonnance, now())->format('d/m/Y à H:i');
 $dateCreation   = '—';
 $nomCreateur    = '—';
 $sigle          = $parametres->sigle ?? 'CHUY';
@@ -222,9 +223,11 @@ if ($createurId) {
     }
 }
 
+$pieceSource = $documentSource ?? $ordonnance;
 $createdAt = $documentSource?->created_at ?? $ordonnance->created_at;
 if ($createdAt) {
-    $dateCreation = \Carbon\Carbon::parse($createdAt)->format('d/m/Y à H:i');
+    $dateCreation = \App\Services\Budget\CorrectionDatesService
+        ::datePiedDePage($pieceSource, $createdAt)->format('d/m/Y à H:i');
 }
 @endphp
 
